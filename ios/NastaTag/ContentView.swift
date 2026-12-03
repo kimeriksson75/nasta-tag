@@ -10,7 +10,7 @@ struct ContentView: View {
     @State private var askSkip = false
 
     private var mood: Mood {
-        if model.boarded != nil && !model.isSkipped { return Mood(.calm) }
+        if (model.boarded != nil || model.lastBit != nil) && !model.isSkipped { return Mood(.calm) }
         return Mood(model.blocker == nil && !model.isSkipped && model.missed == nil ? model.next?.status : nil)
     }
 
@@ -106,6 +106,23 @@ struct ContentView: View {
                     .padding(.top, 12)
                 Button("Visa avgångar") { model.dismissBoarded() }
                     .buttonStyle(Outline(mood: mood))
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+        } else if let bit = model.lastBit, let destination = model.destination {
+            // Sista biten: inga fler resor, bara promenaden och när du är framme.
+            let message = lastBitMessage(bit, label: destination.label)
+            VStack(spacing: 12) {
+                Text(message.headline)
+                    .font(.title2.weight(.heavy))
+                    .foregroundStyle(mood.accent)
+                Text(message.line)
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(mood.muted)
+                let tell = tellWords(bit, label: destination.label)
+                ShareLink(item: tell.message) { Text(tell.button) }
+                    .buttonStyle(Filled(mood: mood))
+                    .frame(maxWidth: 240)
+                    .padding(.top, 12)
             }
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
@@ -299,7 +316,7 @@ struct ContentView: View {
 
     private var bottom: some View {
         VStack(spacing: 12) {
-            if model.blocker == nil && !model.isSkipped && model.boarded == nil {
+            if model.blocker == nil && !model.isSkipped && model.boarded == nil && model.lastBit == nil {
                 // När avgången är missad finns kortet och knappen kvar men syns inte,
                 // så att de tar exakt samma plats som vanligt och inget hoppar.
                 let hidden = model.missed != nil

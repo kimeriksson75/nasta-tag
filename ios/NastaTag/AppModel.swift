@@ -134,6 +134,8 @@ final class AppModel: NSObject, CLLocationManagerDelegate {
         noticeArrival()
         noticeMissed()
         noteWalk()
+        // Går du sista biten finns ingen resa att följa, och då inga notiser heller.
+        if following != nil, lastBit != nil { unfollow() }
         shareWithWidget()
         if needsWeather { Task { await refreshWeather() } }
         if needsRefresh { Task { await refreshTrips() } } else { updateFollowing() }
@@ -299,7 +301,12 @@ final class AppModel: NSObject, CLLocationManagerDelegate {
     private(set) var boarded: (trip: Trip, until: Date)?
 
     private func noticeArrival() {
-        if let boarded, now >= boarded.until { self.boarded = nil }
+        // Trevlig resa står kvar tills du har klivit av och har promenaden kvar, även om tåget är sent.
+        // Tiden räknas från när du beräknas kliva av, så att ett tåg som passerar nära inte räknas.
+        if let boarded, now >= boarded.until
+            || walkWins.map({ now >= boarded.trip.arrival.addingTimeInterval(-Double($0.minutes + 3) * 60) }) == true {
+            self.boarded = nil
+        }
         if let locked = atStop {
             // Samma avgång med SL:s senaste tid, om den finns kvar i svaren.
             let current = trips.first { $0.key == locked.key } ?? locked
@@ -325,7 +332,7 @@ final class AppModel: NSObject, CLLocationManagerDelegate {
         missed = nil
         snoozed = nil
         shown = nil
-        boarded = (trip, max(trip.arrival, now.addingTimeInterval(5 * 60)))
+        boarded = (trip, max(trip.arrival, now).addingTimeInterval(Self.boardedSlackSeconds))
         guard let activity = following else { return }
         var last = state(for: arrivedTrip(trip, now: now))
         last.arrived = false
@@ -339,6 +346,9 @@ final class AppModel: NSObject, CLLocationManagerDelegate {
         let gone = max(trip.arrival, Date().addingTimeInterval(5 * 60)).addingTimeInterval(60)
         Task { await activity.end(.init(state: last, staleDate: nil), dismissalPolicy: .after(gone)) }
     }
+
+    /// Så länge efter beräknad ankomst Trevlig resa står kvar om appen inte märker att du klev av.
+    static let boardedSlackSeconds: TimeInterval = 30 * 60
 
     /// Tillbaka till avgångarna direkt.
     func dismissBoarded() {
@@ -470,6 +480,16 @@ final class AppModel: NSObject, CLLocationManagerDelegate {
         return picked.next
     }
     var later: [Trip] { Array(picked.later.prefix(3)).sorted { $0.time < $1.time } }
+
+    /// Sista biten: du kommer fram lika snabbt till fots, så appen föreslår inga resor. Inte vid
+    /// hållplatsen, på tåget eller vid platsen du ska till, där gäller de egna skärmarna.
+    var lastBit: LastBit? { boarded == nil ? walkWins : nil }
+
+    private var walkWins: LastBit? {
+        guard atStop == nil, !isSkipped, let position, let destination, let place = destination.coordinate,
+              destination.id != hereId else { return nil }
+        return NastaTagCore.lastBit(from: position, to: place, best: pickTrips(trips).next, now: now)
+    }
 
     /// Det som står i stället för resan när något saknas.
     var blocker: String? {

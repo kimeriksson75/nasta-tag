@@ -38,6 +38,9 @@ En ändring av något här beslutas med Kim först och skrivs in här i samma co
   - Undantag: ställs avgången in eller ändras så att du inte hinner får du veta det, även när du går.
   - Snooze, ångra och ändrade tider bokar om. Strunta i resan och Sluta följa tar bort allt.
   - Säger du nej till notiser fungerar Följ som förut, med larm från kortet medan du är kvar.
+- Sista biten: kommer du fram lika snabbt till fots (högst tre minuter senare) föreslås inga resor,
+  bara promenaden och när du är framme. Gäller när du har klivit av vid din station och när du är nära.
+  Samma regel på webben (`LastBitTests`, `test/logic.test.js`).
 - Ingenting på skärmen flyttar sig när text eller resa byts.
 
 ## Före varje bygge till TestFlight

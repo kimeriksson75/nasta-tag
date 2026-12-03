@@ -269,6 +269,30 @@ export function departureMessage({ status, slackMinutes, time }, label = null) {
   return { headline, wait, caption };
 }
 
+// Sista biten. Kommer du fram lika snabbt till fots som med något fordon föreslås inga resor,
+// bara promenaden. Samma regel och ord som i appen (LastBit.swift).
+export const WALK_DETOUR = 1.3;
+export const WALK_METERS_PER_MINUTE = 75;
+export const WALK_WINS_MINUTES = 3;
+export const WALK_MOST_MINUTES = 25;
+const LAST_BIT_HEADLINES = ['Bara promenaden kvar.', 'Sista biten till fots.', 'Härifrån går du.', 'Benen tar det härifrån.'];
+const ARRIVAL_WORDS = { Hem: 'hemma', Jobbet: 'på jobbet' };
+
+// Promenaden kvar, om den är minst lika bra som den bästa resan, annars null.
+export function lastBit(position, place, best, now) {
+  const walk = distanceMeters(position, place) * WALK_DETOUR / WALK_METERS_PER_MINUTE;
+  if (!(walk <= WALK_MOST_MINUTES)) return null;
+  const arrival = new Date(now.getTime() + walk * 60000);
+  if (best && best.arrival.getTime() + WALK_WINS_MINUTES * 60000 < arrival.getTime()) return null;
+  return { minutes: Math.max(1, Math.round(walk)), arrival };
+}
+
+export function lastBitMessage({ minutes, arrival }, label = null) {
+  const headline = pick(LAST_BIT_HEADLINES, new Date(arrival.getTime() - minutes * 60000), 40);
+  const words = ARRIVAL_WORDS[label] ?? 'framme';
+  return { headline, line: `${minutes} min promenad, ${words} ${stockholmClock.format(arrival)}.` };
+}
+
 const TRIP_PHRASES = { Hem: 'hem', Jobbet: 'till jobbet' };
 
 export const tripPhrase = (label) => TRIP_PHRASES[label] ?? `till ${label}`;

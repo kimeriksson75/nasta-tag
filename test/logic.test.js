@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { addressSuggestions, bearingDegrees, buildTrips, classify, departureMessage, destinationChoices, distanceText, isAvailable, lineText, nearestStations, nextDestination, parseJourney, pickTrips, placeAt, routeBearing, routeText, tripName, walkSteps, reminderStep, reminderText, tripPhrase, watchDestination, watchSummary } from '../src/logic.js';
+import { lastBit, lastBitMessage, addressSuggestions, bearingDegrees, buildTrips, classify, departureMessage, destinationChoices, distanceText, isAvailable, lineText, nearestStations, nextDestination, parseJourney, pickTrips, placeAt, routeBearing, routeText, tripName, walkSteps, reminderStep, reminderText, tripPhrase, watchDestination, watchSummary } from '../src/logic.js';
 
 const { stations } = JSON.parse(await readFile(new URL('../data/metro.json', import.meta.url)));
 const now = new Date('2026-11-04T10:00:00');
@@ -312,4 +312,17 @@ test('destination: det du själv valt gäller tills du är framme', () => {
   assert.equal(nextDestination(places, 'j', 'h', saturday, 'j'), jobbet, 'lördag, men du ska till jobbet');
   assert.equal(nextDestination(places, 'j', null, saturday, 'j'), jobbet, 'på vägen');
   assert.equal(nextDestination(places, 'j', 'j', saturday, 'j'), hem, 'framme: hem är nästa');
+});
+
+test('sista biten: går du lika snabbt föreslås ingen resa', () => {
+  const home = { lat: 59.3086, lon: 18.0758 };
+  const north = (meters) => ({ lat: home.lat + meters / 111195, lon: home.lon });
+  const bus = (minutes) => ({ arrival: new Date(now.getTime() + minutes * 60000) });
+  const bit = lastBit(north(580), home, bus(9), now);
+  assert.equal(bit.minutes, 10);
+  assert.match(lastBitMessage(bit, 'Hem').line, /^10 min promenad, hemma \d\d:\d\d\.$/);
+  assert.equal(lastBit(north(1500), home, bus(10), now), null);
+  assert.equal(lastBit(north(900), home, bus(11), now), null);
+  assert.equal(lastBit(north(5000), home, null, now), null);
+  assert.notEqual(lastBit(north(300), home, null, now), null);
 });
