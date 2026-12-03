@@ -18,6 +18,18 @@ public struct Mode: Sendable {
         }
     }
 
+    /// Symbolen för trafikslaget, till exempel i änden av förloppet på låsskärmen.
+    public var symbol: String {
+        switch noun {
+        case "pendeltåget": "train.side.front.car"
+        case "tåget": "tram.fill.tunnel"
+        case "spårvagnen": "lightrail.fill"
+        case "bussen": "bus.fill"
+        case "båten": "ferry.fill"
+        default: "tram.fill"
+        }
+    }
+
     static func isWalk(_ productClass: Int?) -> Bool { productClass == 99 || productClass == 100 }
 }
 
@@ -106,31 +118,86 @@ public struct Journey: Decodable, Sendable {
 
 struct JourneysResponse: Decodable { var journeys: [Journey]? }
 
+/// Tolkarna görs en gång: att skapa dem är dyrt, och tiderna läses många gånger per bild.
+/// Apples datumformaterare tål att användas från flera trådar.
+nonisolated(unsafe) private let slParser = ISO8601DateFormatter()
+nonisolated(unsafe) private let slFractionParser: ISO8601DateFormatter = {
+    let parser = ISO8601DateFormatter()
+    parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return parser
+}()
+
 private func slDate(_ text: String?) -> Date? {
     guard let text else { return nil }
-    let parser = ISO8601DateFormatter()
-    if let date = parser.date(from: text) { return date }
-    parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return parser.date(from: text)
+    return slParser.date(from: text) ?? slFractionParser.date(from: text)
 }
 
-private func isWalk(_ leg: Journey.Leg) -> Bool { Mode.isWalk(leg.transportation?.product?.productClass) }
+func isWalk(_ leg: Journey.Leg) -> Bool { Mode.isWalk(leg.transportation?.product?.productClass) }
+
+func isCancelled(_ leg: Journey.Leg) -> Bool { (leg.realtimeStatus ?? []).contains { $0.contains("CANCELLED") } }
+
+/// Avgången resan börjar med: fordonet och dess planerade tid.
+func departureKey(_ journey: Journey) -> String? {
+    guard let ride = journey.legs.first(where: { !isWalk($0) }) else { return nil }
+    return "\(ride.transportation?.id ?? "")|\(ride.origin.departureTimePlanned ?? "")"
+}
+
+/// När du är framme. SL flyttar fram fordonens tider när de är sena, men inte gången efteråt,
+/// så sista benets ankomst kan ligga före avgången. Därför räknas ankomsten från när sista
+/// fordonet är framme, plus hur lång gången därifrån är.
+private func arrivalTime(_ legs: [Journey.Leg]) -> Date? {
+    guard let ride = legs.lastIndex(where: { !isWalk($0) }), let landed = legs[ride].destination.arrival else { return nil }
+    let walk = legs[(ride + 1)...].reduce(0.0) { total, leg in
+        guard let from = leg.origin.departure, let to = leg.destination.arrival else { return total }
+        return total + max(0, to.timeIntervalSince(from))
+    }
+    return landed.addingTimeInterval(walk)
+}
+
+/// Hinns varje byte? SL flyttar fram ett sent fordon men behåller nästa fordon i tidtabellen,
+/// så en resa kan kräva att du kliver på en buss som gick innan tåget var framme. Gången
+/// följer med dig, så den räknas från när du faktiskt är där. En minut fick räcka för marginaler.
+func connectionsHold(_ legs: [Journey.Leg]) -> Bool {
+    // Gången fram till första fordonet räknas om från dess avgång, så där finns inget att hinna.
+    var ready: Date?
+    for leg in legs {
+        guard let start = leg.origin.departure, let end = leg.destination.arrival else { continue }
+        if isWalk(leg) {
+            ready = ready.map { max($0, start).addingTimeInterval(max(0, end.timeIntervalSince(start))) }
+        } else {
+            if let ready, start < ready.addingTimeInterval(-60) { return false }
+            ready = end
+        }
+    }
+    return true
+}
+
+/// När du ska gå. SL räknar gången från tidtabellen även när fordonet är sent, så ett tåg som går
+/// en halvtimme senare skulle säga åt dig att gå nu. Därför behålls tidtabellens avstånd mellan
+/// att gå och avgången, räknat från när fordonet faktiskt går.
+private func leaveTime(_ legs: [Journey.Leg], ride: Int, time: Date) -> Date? {
+    guard let planned = slDate(legs[ride].origin.departureTimePlanned),
+          let start = slDate(legs[0].origin.departureTimePlanned) else { return nil }
+    return time.addingTimeInterval(-max(0, planned.timeIntervalSince(start)))
+}
 
 /// Inställda resor och resor utan fordon räknas inte.
 public func parseJourney(_ journey: Journey) -> Trip? {
     let legs = journey.legs
     guard let ride = legs.firstIndex(where: { !isWalk($0) }),
-          !legs.contains(where: { ($0.realtimeStatus ?? []).contains { $0.contains("CANCELLED") } }),
+          !legs.contains(where: isCancelled), let key = departureKey(journey),
           let transportation = legs[ride].transportation,
           let first = legs.first, let last = legs.last,
-          let leaveAt = first.origin.departure,
           let time = legs[ride].origin.departure,
-          let arrival = last.destination.arrival,
+          let leaveAt = leaveTime(legs, ride: ride, time: time) ?? first.origin.departure,
+          let arrival = arrivalTime(legs) ?? last.destination.arrival,
           let coord = legs[ride].origin.parent?.coord ?? legs[ride].origin.coord, coord.count == 2
     else { return nil }
+    // En resa vars byte inte längre går att hinna, eller vars tider inte hänger ihop, visas inte.
+    guard connectionsHold(legs), leaveAt <= time, time < arrival else { return nil }
     let origin = legs[ride].origin
     return Trip(
-        key: "\(transportation.id ?? "")|\(origin.departureTimePlanned ?? "")",
+        key: key,
         leaveAt: leaveAt,
         time: time,
         arrival: arrival,
@@ -145,12 +212,18 @@ public func parseJourney(_ journey: Journey) -> Trip? {
 }
 
 /// Resorna med marginal och färg. Samma avgång kan komma flera gånger, den räknas en gång.
-public func buildTrips(_ journeys: [Journey], now: Date) -> [Trip] {
+/// `walkFactor` över 1 räknar med längre gångtid, till exempel när det är halt.
+public func buildTrips(_ journeys: [Journey], now: Date, walkFactor: Double = 1) -> [Trip] {
     var seen = Set<String>()
     return journeys.compactMap(parseJourney)
         .filter { seen.insert($0.key).inserted }
         .map { trip in
             var trip = trip
+            if walkFactor > 1 {
+                let extra = trip.walkMinutes * (walkFactor - 1)
+                trip.leaveAt.addTimeInterval(-extra * 60)
+                trip.walkMinutes += extra
+            }
             trip.slackMinutes = trip.leaveAt.timeIntervalSince(now) / 60
             trip.status = classify(trip.slackMinutes)
             return trip
@@ -224,4 +297,28 @@ public func fetchUpcomingJourneys(from: Coordinate, to: Coordinate, now: Date, w
         all += try await fetchJourneys(from: from, to: to, departAt: latest.addingTimeInterval(60))
     }
     return all
+}
+
+// MARK: Snooze
+
+/// Resan du får om du snoozar: den bästa av dem du kan gå till senare än den du har nu.
+public func snoozeTarget(after trip: Trip, in trips: [Trip]) -> Trip? {
+    pickTrips(trips.filter { $0.leaveAt > trip.leaveAt }).next
+}
+
+/// Snooze-knappen under resan. Den syns alltid när det finns en senare avgång att byta till,
+/// utom när du redan står vid hållplatsen. MustStayTests vaktar att den inte försvinner av misstag.
+public enum SnoozeButton: Equatable {
+    /// "Snooze N min": så mycket senare du kan gå.
+    case snooze(minutes: Int)
+    /// "Ångra snooze", som går att trycka på så länge avgången du hoppade över inte har gått.
+    case undo(enabled: Bool)
+    /// Ingen knapp: du står vid hållplatsen, eller det finns ingen senare avgång.
+    case none
+}
+
+public func snoozeButton(next: Trip, trips: [Trip], atStop: Bool, snoozed: Trip?, now: Date) -> SnoozeButton {
+    if let snoozed { return .undo(enabled: snoozed.leaveAt > now) }
+    guard !atStop, let later = snoozeTarget(after: next, in: trips) else { return .none }
+    return .snooze(minutes: max(1, Int((later.leaveAt.timeIntervalSince(next.leaveAt) / 60).rounded())))
 }

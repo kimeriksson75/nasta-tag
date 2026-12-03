@@ -1,6 +1,6 @@
 import {
   addressSuggestions, bearingDegrees, buildTrips, departureMessage, destinationChoices, distanceMeters,
-  distanceText, lineText, nextDestination, pickTrips, placeAt, routeBearing, routeText, tripName, walkSteps,
+  distanceText, lastBit, lastBitMessage, lineText, nextDestination, pickTrips, placeAt, routeBearing, routeText, tripName, walkSteps,
 } from './logic.js';
 import { drawRoute, followMe, openMap, themeMap } from './map.js';
 import { abortAfter, fetchUpcomingTrips, fetchWalkRoute } from './trip.js';
@@ -398,6 +398,15 @@ function render() {
   if (!state.journeys || state.journeysFor !== destination.id) return show('Hämtar resor …');
 
   const { next, later } = pickTrips(buildTrips(state.journeys, new Date()));
+  // Kommer du fram lika snabbt till fots föreslås ingen resa, bara promenaden.
+  const bit = Number.isFinite(destination.lat) ? lastBit(state.position, destination, next, new Date()) : null;
+  if (bit) {
+    const { headline, line } = lastBitMessage(bit, destination.label);
+    show(headline);
+    setStatus('calm');
+    $('advice').textContent = line;
+    return;
+  }
   if (!next) {
     // SL ger bara tre resor åt gången. Har alla gått frågar vi efter nya, högst var tionde sekund.
     if (Date.now() - lastAllMissed > 10000) {
@@ -412,12 +421,12 @@ function render() {
   renderCompass();
   if ($('walk').open) showWalkStop(next.stop);
   renderReminder();
-  const message = departureMessage(next);
+  const message = departureMessage(next, destination.label);
   setStatus(next.status);
   $('retry').hidden = true;
-  $('verdict').textContent = message.lead;
+  $('verdict').textContent = message.headline;
   $('time').textContent = message.wait;
-  $('advice').textContent = message.bridge;
+  $('advice').textContent = message.caption;
   $('train').textContent = tripName(next, destination.label);
   $('line').textContent = lineText(next);
   renderLater(later.slice(0, LATER_COUNT));
