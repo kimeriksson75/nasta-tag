@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Nästa tåg</title>
-  <meta name="theme-color" content="#14171c">
+  <meta name="theme-color" content="#0e0f12">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Nästa tåg">
@@ -16,41 +16,73 @@
 </head>
 <body>
   <header>
-    <nav id="destinations" aria-label="Destination" hidden></nav>
+    <label id="place" hidden>
+      <span id="place-name"></span>
+      <svg class="chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      <select id="place-select" aria-label="Byt destination" hidden></select>
+    </label>
     <button id="open-settings" type="button" aria-label="Inställningar">
       <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
     </button>
   </header>
 
-  <main>
-    <section id="hero" aria-live="polite">
+  <main id="hero" aria-live="polite">
+    <section id="trip" hidden>
       <p id="verdict"></p>
-      <p id="time"></p>
-      <p id="advice"></p>
+      <div id="ring">
+        <svg viewBox="0 0 260 260" aria-hidden="true">
+          <circle class="track" cx="130" cy="130" r="123"/>
+          <circle id="ring-fill" cx="130" cy="130" r="123"/>
+        </svg>
+        <div class="ring-text">
+          <p id="time"></p>
+          <p id="advice"></p>
+        </div>
+      </div>
       <p id="train"></p>
       <p id="line"></p>
-      <button id="remind" type="button" aria-pressed="false" hidden></button>
-      <button id="retry" type="button" hidden>Försök igen</button>
+      <button id="next-in" type="button" class="plain" aria-label="Visa nästa avgång nu" hidden></button>
+      <div class="toggle-slot"><button id="snooze" type="button" class="toggle" hidden></button></div>
+      <button id="skip-link" type="button" class="plain">Strunta i resan idag</button>
     </section>
-    <section id="upcoming" hidden>
-      <h2>Fler avgångar</h2>
-      <ol id="later"></ol>
+    <section id="note" hidden>
+      <p id="note-title"></p>
+      <p id="note-line"></p>
+      <button id="tell" type="button" class="filled" hidden></button>
+      <button id="note-action" type="button" class="outline" hidden></button>
     </section>
   </main>
 
   <footer>
-    <button id="compass" type="button" hidden>
-      <span id="compass-text"></span>
-      <span class="arrow" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2 4.5 21 12 17l7.5 4z"/></svg></span>
-      <span id="compass-hint" hidden>Visa riktning</span>
+    <button id="compass" type="button" class="card wide" hidden>
+      <span class="walk-icon">
+        <span class="arrow" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2 4.5 21 12 17l7.5 4z"/></svg></span>
+        <svg id="walker" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13" cy="4" r="2"/><path d="m9 21 2.5-6 2.5 2.5V21"/><path d="m7 12 2-4 4 1 2 3 3 1"/><path d="m11.5 15-1-5"/></svg>
+      </span>
+      <span class="walk-text">
+        <span id="compass-text"></span>
+        <span id="compass-stop"></span>
+      </span>
+      <svg class="chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
     </button>
-    <p id="route"></p>
+    <button id="remind" type="button" class="filled" aria-pressed="false" hidden></button>
     <label id="start-picker" hidden>Jag utgår från
       <select id="start-station"></select>
     </label>
     <p id="updated"></p>
-    <p>Data: SL via Trafiklab · Karta © OpenStreetMap</p>
+    <p class="credit">Data: SL via Trafiklab · Karta © OpenStreetMap</p>
   </footer>
+
+  <dialog id="skip-dialog" aria-labelledby="skip-ask">
+    <div class="ask">
+      <p id="skip-ask"></p>
+      <p id="skip-detail"></p>
+      <div class="answers">
+        <button id="skip-yes" type="button" aria-label="Ja, strunta i resan idag">Ja!</button>
+        <button id="skip-no" type="button" aria-label="Nej, påminn mig som vanligt">Nej 🙁</button>
+      </div>
+    </div>
+  </dialog>
 
   <dialog id="walk" aria-labelledby="walk-title">
     <div class="walk-top">

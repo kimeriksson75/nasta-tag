@@ -1,6 +1,8 @@
 import {
-  addressSuggestions, bearingDegrees, buildTrips, departureMessage, destinationChoices, distanceMeters,
-  distanceText, lastBit, lastBitMessage, lineText, nextDestination, pickTrips, placeAt, routeBearing, routeText, tripName, walkSteps,
+  addressSuggestions, arrivedMessage, arrivedTrip, bearingDegrees, boardedHeadline, buildTrips, departureMessage,
+  distanceMeters, distanceText, lastBit, lastBitMessage, minutesToDeparture, minutesToLeave, nextDestination, pickTrips,
+  placeAt, ringFraction, routeBearing, skipKey, skipWords, snoozeButton, stopOutcome, tellWalkWords, tellWords,
+  tripAtStop, tripLine, tripName, tripPhrase, walkLeft, walkSteps, isAtStop,
 } from './logic.js';
 import { drawRoute, followMe, openMap, themeMap } from './map.js';
 import { abortAfter, fetchUpcomingTrips, fetchWalkRoute } from './trip.js';
@@ -9,18 +11,21 @@ const ADDRESS_URL = 'https://journeyplanner.integration.sl.se/v2/stop-finder';
 const OLD_HOME_KEY = 'nasta-tag.home';
 const PLACES_KEY = 'nasta-tag.places';
 const REMINDER_KEY = 'nasta-tag.reminder';
+const SKIP_KEY = 'nasta-tag.skippedDay';
 const API_URL = location.hostname === 'medgesej.se' ? 'https://nasta-tag-production.up.railway.app' : '';
 const PUSH_KEY = 'BNkk_La9F8B2DPFc6wgGUCp_8uRT3ZvUzQQiuVHnyHsfEHQKBbKOiC2AqtGWFMJQ9cw1xRIHLbFpldAwRmri0dQ';
-const NEAR_STOP_METERS = 30;
 const CAN_NOTIFY = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 const SUGGESTED_LABELS = ['Hem', 'Jobbet'];
 const REFRESH_MS = 30000;
 const MOVED_METERS = 40;
-const LATER_COUNT = 3;
 const SEARCH_DELAY_MS = 250;
+// Samma tider som i appen (AppModel.swift).
+const MISSED_MS = 15000; // så länge Missad står kvar innan nästa avgång visas
+const BOARDED_SLACK_MS = 30 * 60000; // så länge efter ankomsten Trevlig resa står kvar
+const RING_LENGTH = 2 * Math.PI * 123;
 
 const $ = (id) => document.getElementById(id);
-const clock = new Intl.DateTimeFormat('sv-SE', { hour: '2-digit', minute: '2-digit' });
+const clock = new Intl.DateTimeFormat('sv-SE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Stockholm' });
 
 function loadPlaces() {
   const saved = JSON.parse(localStorage.getItem(PLACES_KEY) ?? 'null');
@@ -36,8 +41,7 @@ const state = {
   ...loadPlaces(), // places: [{ id, label, address, lat, lon, weekdaysOnly }], activeId
   chosenId: null, // destinationen du själv valt, gäller tills du är framme
   hereId: null, // destinationen du står vid, om någon
-  next: null, // resan som visas stort
-  reminder: JSON.parse(localStorage.getItem(REMINDER_KEY)), // { id, until, stop, destination }
+  reminder: JSON.parse(localStorage.getItem(REMINDER_KEY)), // { id, until, stop, destination, key }
   reminderProblem: null,
   movingReminder: false,
   walkStop: null, // hållplatsen gångvyn visar vägen till
@@ -47,11 +51,23 @@ const state = {
   arrowAngle: 0,
   draft: null, // destinationen som redigeras i inställningarna
   position: null,
-  walkedFrom: null,
+  accuracy: 0, // hur osäker positionen är, i meter
+  walkedFrom: null, // där resorna hämtades
   journeys: null, // resorna från SL till destinationen i journeysFor
   journeysFor: null,
   fetchedAt: null,
   problem: null, // { text, retry }
+  // Resan, som i appen: snooze, missad, framme vid hållplatsen, ombord och strunta i det idag.
+  snoozed: null, // avgången du hoppade över
+  snoozedTo: null, // avgången du snoozade till
+  missed: null, // { trip, until }
+  shown: null, // avgången som visades förra sekunden, så att det märks när den blir missad
+  atStop: null, // avgången du står och väntar på, låst
+  boarded: null, // { trip, until }
+  skippedDay: localStorage.getItem(SKIP_KEY), // "platsens id|2026-11-15"
+  skipDone: null,
+  now: new Date(),
+  trips: [],
 };
 
 const activePlace = () => state.places.find((p) => p.id === state.activeId) ?? null;
@@ -65,6 +81,11 @@ function stationByName(name) {
   return state.metro.stations.find((s) => s.name === name);
 }
 
+// Byts destinationen börjar resan om: ingen snooze, inget låst tåg.
+function forgetTrip() {
+  Object.assign(state, { snoozed: null, snoozedTo: null, missed: null, shown: null, atStop: null, boarded: null });
+}
+
 // Hem ger Jobbet och tvärtom när du är framme. Ett eget val gäller tills du är framme.
 function chooseDestination() {
   state.hereId = state.position ? placeAt(state.places, state.position) : null;
@@ -72,6 +93,7 @@ function chooseDestination() {
   if (destination.id !== state.chosenId) state.chosenId = null;
   if (destination.id !== state.activeId) {
     state.activeId = destination.id;
+    forgetTrip();
     savePlaces();
   }
   return destination;
@@ -83,12 +105,14 @@ async function refreshTrips() {
   const destination = chooseDestination();
   if (state.hereId === destination.id) return render();
   const asked = ++tripsAsked;
+  const from = state.position;
   try {
-    const journeys = await fetchUpcomingTrips(state.position, destination);
+    const journeys = await fetchUpcomingTrips(from, destination);
     if (asked !== tripsAsked) return; // ett nyare svar är på väg
     state.journeys = journeys;
     state.journeysFor = destination.id;
     state.fetchedAt = new Date();
+    state.walkedFrom = from;
     state.problem = null;
   } catch {
     if (asked === tripsAsked && state.journeysFor !== destination.id) {
@@ -99,14 +123,17 @@ async function refreshTrips() {
   followReminder();
 }
 
+let fetchedFrom = null;
 async function onPosition({ coords }) {
   const position = { lat: coords.latitude, lon: coords.longitude };
   state.position = position;
+  state.accuracy = coords.accuracy ?? 0;
   followOnMap();
   if (state.problem?.gps) state.problem = null;
   $('start-picker').hidden = true;
-  if (state.walkedFrom && distanceMeters(state.walkedFrom, position) < MOVED_METERS) return;
-  state.walkedFrom = position;
+  render();
+  if (fetchedFrom && distanceMeters(fetchedFrom, position) < MOVED_METERS) return;
+  fetchedFrom = position;
   await refreshTrips();
 }
 
@@ -126,16 +153,159 @@ function startLocating() {
   });
 }
 
-function minutes(value) {
-  return `${Math.max(1, Math.round(value))} min`;
+// Läget syns i en enda färg på ringen, rubriken och knappen: grönt, gult, rött, grått.
+function setMood(mood) {
+  const root = document.documentElement;
+  if (root.dataset.status === mood) return;
+  root.dataset.status = mood;
+  themeMap(mood);
 }
 
-function setStatus(status) {
-  const root = document.documentElement;
-  if (root.dataset.status === status) return;
-  root.dataset.status = status;
-  themeMap(status);
+// MARK: Resan, samma ordning som appen räknar varje sekund (AppModel.swift)
+
+const isSkipped = () => Boolean(activePlace()) && state.skippedDay === skipKey(activePlace().id, state.now);
+
+function picked() {
+  const { trips, snoozed } = state;
+  return pickTrips(trips.filter((trip) => !snoozed || trip.leaveAt > snoozed.leaveAt));
 }
+
+function nextTrip() {
+  return state.atStop ? arrivedTrip(state.atStop, state.now) : picked().next;
+}
+
+// Du kommer fram lika snabbt till fots: inga resor, bara promenaden.
+function walkWins() {
+  const destination = activePlace();
+  if (state.atStop || isSkipped() || !state.position || !destination || !Number.isFinite(destination.lat)
+    || destination.id === state.hereId) return null;
+  return lastBit(state.position, destination, pickTrips(state.trips).next, state.now);
+}
+
+const currentLastBit = () => (state.boarded ? null : walkWins());
+
+// En snooze glöms först när avgången du snoozade till inte är din längre.
+function forgetOldSnoozes() {
+  const { snoozed, now } = state;
+  if (snoozed && snoozed.time < now && nextTrip()?.key !== state.snoozedTo) state.snoozed = null;
+}
+
+function board(trip) {
+  Object.assign(state, { atStop: null, missed: null, snoozed: null, shown: null });
+  state.boarded = { trip, until: new Date(Math.max(trip.arrival, state.now) + BOARDED_SLACK_MS) };
+  cancelReminder();
+}
+
+// Framme vid hållplatsen låses avgången. Går tåget medan du står där åkte du med.
+function noticeArrival() {
+  const { now, trips, position } = state;
+  const { boarded } = state;
+  const bit = walkWins();
+  if (boarded && (now >= boarded.until || (bit && now >= boarded.trip.arrival - (bit.minutes + 3) * 60000))) {
+    state.boarded = null;
+  }
+  if (state.atStop) {
+    const current = trips.find((trip) => trip.key === state.atStop.key) ?? state.atStop;
+    state.atStop = current;
+    const outcome = stopOutcome(current, position, now);
+    if (outcome === 'waiting') return;
+    if (outcome === 'boarded') return board(current);
+    state.atStop = null;
+  }
+  if (state.boarded || isSkipped() || !position) return;
+  const { snoozed } = state;
+  const candidates = trips.filter((trip) => !snoozed || trip.time > snoozed.time);
+  const here = state.places.find((p) => p.id === state.hereId && Number.isFinite(p.lat)) ?? null;
+  const trip = tripAtStop(candidates, position, now, { accuracy: state.accuracy, place: here });
+  if (!trip) return;
+  state.atStop = trips.find((t) => t.key === trip.key) ?? trip;
+  state.missed = null;
+  state.shown = null;
+}
+
+// När tiden att gå tar slut visas avgången som missad en stund, sedan nästa.
+function noticeMissed() {
+  const { now, missed, shown } = state;
+  if (missed && (now >= missed.until || missed.trip.time < now - 60000)) state.missed = null;
+  const next = nextTrip();
+  if (!state.missed && !state.atStop && !state.boarded && shown && next?.key !== shown.key && shown.leaveAt <= now && !isSkipped()) {
+    const trip = state.trips.find((t) => t.key === shown.key) ?? shown;
+    state.missed = { trip: { ...trip, slackMinutes: (trip.leaveAt - now) / 60000, status: 'missed' }, until: new Date(+now + MISSED_MS) };
+  }
+  state.shown = state.missed ? null : next;
+}
+
+function tick() {
+  state.now = new Date();
+  const destination = activePlace();
+  state.trips = destination && state.journeys && state.journeysFor === destination.id ? buildTrips(state.journeys, state.now) : [];
+  forgetOldSnoozes();
+  noticeArrival();
+  noticeMissed();
+  if (currentLastBit() || state.boarded || isSkipped()) cancelReminder();
+}
+
+function toggleSnooze() {
+  const { now } = state;
+  if (state.snoozed) {
+    if (state.snoozed.leaveAt <= now) return;
+    state.snoozed = null;
+  } else {
+    const next = nextTrip();
+    if (!next || snoozeButton({ next, trips: state.trips, atStop: Boolean(state.atStop), snoozed: null, now }).kind !== 'snooze') return;
+    state.snoozed = next;
+    state.snoozedTo = picked().next?.key;
+  }
+  state.shown = nextTrip();
+  render();
+  followReminder();
+}
+
+function currentSkipWords() {
+  const trip = state.missed?.trip ?? nextTrip();
+  const destination = activePlace();
+  return trip && destination ? skipWords(destination.label, trip.time, trip.mode) : null;
+}
+
+function askSkip() {
+  const words = currentSkipWords();
+  if (!words) return;
+  $('skip-ask').textContent = words.ask;
+  $('skip-detail').textContent = words.detail;
+  $('skip-dialog').showModal();
+}
+
+function skipToday() {
+  state.skipDone = currentSkipWords()?.done ?? 'Okej. Vi hörs imorgon.';
+  state.skippedDay = skipKey(activePlace().id, new Date());
+  localStorage.setItem(SKIP_KEY, state.skippedDay);
+  state.snoozed = null;
+  state.missed = null;
+  cancelReminder();
+  render();
+}
+
+function unskip() {
+  state.skippedDay = null;
+  localStorage.removeItem(SKIP_KEY);
+  render();
+}
+
+// Delningsrutan väljer mottagare: appen skickar inget själv och ser inga kontakter.
+async function tell() {
+  const button = $('tell');
+  const text = button.dataset.message;
+  try {
+    if (navigator.share) return await navigator.share({ text });
+    await navigator.clipboard.writeText(text);
+    button.textContent = 'Kopierat';
+    setTimeout(render, 2000);
+  } catch {
+    // Du stängde delningsrutan.
+  }
+}
+
+// MARK: Påminnelsen, webbens motsvarighet till Följ
 
 function saveReminder(reminder) {
   state.reminder = reminder;
@@ -143,13 +313,14 @@ function saveReminder(reminder) {
   else localStorage.removeItem(REMINDER_KEY);
 }
 
-function renderReminder() {
+function renderReminder(next, show) {
   if (state.reminder && Date.now() > state.reminder.until) saveReminder(null);
   const button = $('remind');
   const on = Boolean(state.reminder);
-  button.hidden = !CAN_NOTIFY || (!on && !['calm', 'hurry'].includes(state.next?.status));
+  button.hidden = !CAN_NOTIFY || !show || (!on && !['calm', 'hurry'].includes(next?.status));
   button.setAttribute('aria-pressed', String(on));
-  button.textContent = state.reminderProblem ?? (on ? 'Notiser på' : 'Påminn mig');
+  button.className = on ? 'card wide' : 'filled';
+  button.textContent = state.reminderProblem ?? (on ? 'Sluta påminna' : 'Påminn mig');
 }
 
 async function pushSubscription() {
@@ -168,20 +339,19 @@ async function post(path, body) {
   return res.text();
 }
 
-async function armReminder() {
-  const { next, position } = state;
+async function armReminder(next) {
   const destination = activePlace();
   const id = await post('/api/remind', {
     subscription: await pushSubscription(),
     key: next.key,
     time: next.time.toISOString(),
     status: next.status,
-    from: position,
+    from: state.position,
     to: { lat: destination.lat, lon: destination.lon },
     label: destination.label,
   });
   return {
-    id, until: next.time.getTime() + 60000, stop: next.stop.name, destination: destination.id,
+    id, until: next.time.getTime() + 60000, stop: next.stop.name, destination: destination.id, key: next.key,
   };
 }
 
@@ -189,26 +359,36 @@ async function startReminder() {
   if (await Notification.requestPermission() !== 'granted') {
     throw new Error('Tillåt notiser för appen i Inställningar');
   }
-  saveReminder(await armReminder());
+  saveReminder(await armReminder(nextTrip()));
 }
 
-// Har du bytt hållplats eller mål gäller påminnelsen fel avgång, så den flyttar med.
+// Påminnelsen följer resan: snoozar du, byter hållplats eller mål flyttar den med.
 // Är det redan dags att gå finns inget kvar att påminna om.
 async function followReminder() {
-  const { reminder, next } = state;
-  if (!reminder || !next || state.movingReminder) return;
-  if (reminder.stop === next.stop.name && reminder.destination === activePlace().id) return;
+  const { reminder } = state;
+  const next = nextTrip();
+  if (!reminder || !next || state.movingReminder || state.atStop) return;
+  const same = reminder.key ? reminder.key === next.key : reminder.stop === next.stop.name;
+  if (same && reminder.destination === activePlace()?.id) return;
   state.movingReminder = true;
   try {
-    const moved = next.status === 'rush' ? null : await armReminder();
+    const moved = next.status === 'rush' ? null : await armReminder(next);
     await post('/api/remind/cancel', { id: reminder.id }).catch(() => {});
     saveReminder(moved);
-    renderReminder();
+    render();
   } catch {
     // Den gamla påminnelsen ligger kvar, och nästa uppdatering försöker igen.
   } finally {
     state.movingReminder = false;
   }
+}
+
+// På tåget, sista biten och när du struntar i resan finns inget att påminna om.
+function cancelReminder() {
+  const { reminder } = state;
+  if (!reminder) return;
+  saveReminder(null);
+  post('/api/remind/cancel', { id: reminder.id }).catch(() => {});
 }
 
 async function toggleReminder() {
@@ -223,59 +403,42 @@ async function toggleReminder() {
   } catch (error) {
     state.reminderProblem = error.message.startsWith('Tillåt') ? error.message : 'Det gick inte. Försök igen.';
   }
-  renderReminder();
+  render();
 }
 
-function renderMessage(text, retry = false) {
-  state.next = null;
-  renderReminder();
-  setStatus('idle');
-  $('verdict').textContent = text;
-  $('time').textContent = '';
-  $('train').textContent = '';
-  $('line').textContent = '';
-  $('advice').textContent = '';
-  renderLater([]);
-  $('retry').hidden = !retry;
-}
-
-function laterRow(trip) {
-  const row = document.createElement('li');
-  row.textContent = `${clock.format(trip.time)}  ${lineText(trip)}`;
-  return row;
-}
-
-function renderLater(trains) {
-  $('upcoming').hidden = !trains.length;
-  $('later').replaceChildren(...trains.map(laterRow));
-}
+// MARK: Överst: vart du ska
 
 function renderDestinations() {
-  const nav = $('destinations');
-  const choices = state.position ? destinationChoices(state.places, state.activeId, state.hereId) : [];
-  nav.hidden = !choices.length;
+  const destination = activePlace();
+  const choices = state.places.filter((place) => place.id !== state.hereId);
+  $('place-name').textContent = destination?.label ?? '';
+  $('place').hidden = !destination;
+  const menu = choices.length > 1;
+  $('place').classList.toggle('menu', menu);
+  const select = $('place-select');
+  select.hidden = !menu;
   const key = JSON.stringify([choices.map((p) => [p.id, p.label]), state.activeId]);
-  if (nav.dataset.key === key) return;
-  nav.dataset.key = key;
-  nav.replaceChildren(...choices.map((place) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = place.label;
-    button.setAttribute('aria-pressed', String(place.id === state.activeId));
-    button.addEventListener('click', () => {
-      state.activeId = place.id;
-      state.chosenId = place.id;
-      applyPlaces();
-    });
-    return button;
-  }));
+  if (select.dataset.key === key) return;
+  select.dataset.key = key;
+  select.replaceChildren(...choices.map((place) => new Option(place.label, place.id, false, place.id === state.activeId)));
 }
+
+function chooseFromMenu() {
+  const id = $('place-select').value;
+  if (id === state.activeId) return;
+  forgetTrip();
+  state.activeId = id;
+  state.chosenId = id;
+  applyPlaces();
+}
+
+// MARK: Kompassen och gångkortet
 
 function onOrientation(event) {
   const heading = event.webkitCompassHeading ?? (event.absolute ? 360 - event.alpha : null);
   if (heading === null || Number.isNaN(heading)) return;
   state.heading = heading;
-  renderCompass();
+  renderArrows();
   followOnMap();
 }
 
@@ -293,31 +456,42 @@ async function askForCompass(fromTap) {
   } catch {
     if (fromTap) state.compassOffered = false;
   }
-  renderCompass();
+  renderArrows();
 }
 
-// Gångvägens längd när den finns, annars fågelvägen.
-function stopDistance() {
-  const { next, position } = state;
-  return next.walkMeters || distanceMeters(position, next.stop);
+// Gångvägen som är kvar, eller null när du står vid hållplatsen.
+function stopDistance(next) {
+  const { position, atStop, accuracy } = state;
+  if (!next || !position || atStop || isAtStop(position, next.stop, accuracy)) return null;
+  return walkLeft(position, next.stop, next.walkMeters, state.walkedFrom);
 }
 
-function renderCompass() {
-  const { next, position, compassOffered, heading } = state;
-  const button = $('compass');
-  const near = !position || !next || distanceMeters(position, next.stop) < NEAR_STOP_METERS;
-  button.hidden = near || !(next.walkMinutes > 0);
-  if (button.hidden) return;
-  const distance = distanceText(stopDistance());
-  $('compass-text').textContent = distance;
-  $('walk-distance').textContent = `${distance} · ${minutes(next.walkMinutes)} gång`;
-  $('compass-hint').hidden = !compassOffered;
-  for (const arrow of document.querySelectorAll('.arrow')) arrow.hidden = heading === null;
-  if (heading === null) return;
+// Pilen pekar mot hållplatsen när telefonen har kompass, annars står en gubbe där.
+function renderArrows() {
+  const { position, heading, walkStop } = state;
+  const stop = walkStop ?? nextTrip()?.stop;
+  const on = heading !== null && position && stop;
+  for (const arrow of document.querySelectorAll('.arrow')) arrow.hidden = !on;
+  $('walker').hidden = Boolean(on);
+  if (!on) return;
   // Kortaste vägen runt, så att pilen inte snurrar ett varv när den passerar norr.
-  const target = bearingDegrees(position, next.stop) - heading;
+  const target = bearingDegrees(position, stop) - heading;
   state.arrowAngle += ((target - state.arrowAngle + 540) % 360 + 360) % 360 - 180;
   document.documentElement.style.setProperty('--arrow', `${state.arrowAngle}deg`);
+}
+
+function renderWalkCard(next, show, invisible) {
+  const card = $('compass');
+  card.hidden = !show || !next;
+  card.classList.toggle('ghost', invisible);
+  card.inert = invisible;
+  if (card.hidden) return;
+  const left = stopDistance(next);
+  const minutes = `${Math.max(1, Math.round(next.walkMinutes))} min`;
+  $('compass-text').textContent = left === null ? 'Du är vid hållplatsen' : `${distanceText(left)} · ${minutes}`;
+  $('compass-stop').textContent = `till ${next.stop.name} · visa vägen`;
+  if (left !== null) $('walk-distance').textContent = `${distanceText(left)} · ${minutes} gång`;
+  renderArrows();
 }
 
 function stepRow({ text, distance }) {
@@ -369,67 +543,192 @@ function showWalkStop(stop) {
 }
 
 function openWalkView() {
+  const next = nextTrip();
+  if (!next) return;
+  if (state.compassOffered) askForCompass(true);
   state.walkStop = null;
   $('walk').showModal();
-  renderCompass();
   // Vägbeskrivningen väntar inte på kartan, den ska synas även om kartan inte går att ladda.
   $('walk-map').hidden = false;
   mapReady = openMap($('walk-map'), document.documentElement.dataset.status)
     .then(followOnMap)
     .catch(() => { $('walk-map').hidden = true; });
-  showWalkStop(state.next.stop);
+  showWalkStop(next.stop);
+}
+
+// MARK: Mitten: ringen
+
+// Ringen räknas om varje bildruta, färgen tar den från läget, så den ligger aldrig före rubriken.
+const ring = { leaveAt: null, mood: 'idle' };
+function drawRing() {
+  const fraction = ringFraction(ring.leaveAt, ring.mood, new Date());
+  const fill = $('ring-fill');
+  fill.style.strokeDashoffset = String(RING_LENGTH * (1 - fraction));
+  fill.style.opacity = fraction > 0 ? '1' : '0';
+  requestAnimationFrame(drawRing);
+}
+
+function showRing(leaveAt, mood, wait, caption) {
+  ring.leaveAt = leaveAt;
+  ring.mood = mood;
+  $('time').textContent = wait;
+  $('advice').textContent = caption;
+}
+
+// Allt under ringen har fast plats, så att ringen står still när resan byts.
+function showTrip({ headline, wait, caption, leaveAt, mood, name, line, missedSeconds = null }) {
+  $('trip').hidden = false;
+  $('note').hidden = true;
+  $('verdict').textContent = headline;
+  showRing(leaveAt, mood, wait, caption);
+  $('train').textContent = name;
+  $('line').hidden = missedSeconds !== null;
+  $('line').textContent = line;
+  $('next-in').hidden = missedSeconds === null;
+  $('next-in').textContent = `Nästa avgång om ${missedSeconds} s`;
+}
+
+// Allt som inte är en resa: rubrik, en rad, och kanske en knapp eller två.
+function showNote({ title, line = '', accent = false, share = null, action = null }) {
+  $('trip').hidden = true;
+  $('note').hidden = false;
+  $('note-title').textContent = title;
+  $('note-title').classList.toggle('accent', accent);
+  $('note-line').textContent = line;
+  const tellButton = $('tell');
+  tellButton.hidden = !share;
+  if (share && tellButton.textContent !== 'Kopierat') tellButton.textContent = share.button;
+  if (share) tellButton.dataset.message = share.message;
+  const button = $('note-action');
+  button.hidden = !action;
+  button.textContent = action?.text ?? '';
+  noteAction = action?.run ?? null;
+}
+let noteAction = null;
+
+function blocker(destination, next) {
+  if (!destination) return { text: 'Börja med att lägga till en destination.', action: { text: 'Lägg till plats', run: openSettings } };
+  if (state.problem) {
+    return { text: state.problem.text, action: state.problem.retry ? { text: 'Försök igen', run: retry } : null };
+  }
+  if (!state.position) return { text: 'Letar efter din plats …' };
+  if (state.hereId === destination.id) return { text: `Du är redan vid ${destination.label}.` };
+  if (!state.journeys || state.journeysFor !== destination.id) return { text: 'Hämtar resor …' };
+  if (!next) return { text: 'Hittar ingen resa du hinner med just nu.' };
+  return null;
 }
 
 let lastAllMissed = 0;
 function render() {
+  tick();
   const destination = activePlace();
+  const { now, missed, boarded } = state;
+  const label = destination?.label;
+  const next = nextTrip();
+  const bit = currentLastBit();
+  const skipped = isSkipped();
+  const blocked = blocker(destination, next);
   renderDestinations();
-  $('updated').textContent = state.fetchedAt ? `Uppdaterad ${clock.format(state.fetchedAt)}` : '';
-  const show = (text, retry) => {
-    $('route').textContent = '';
-    renderMessage(text, retry);
-    renderCompass();
-  };
+  $('updated').textContent = `Uppdaterad ${clock.format(state.fetchedAt ?? now)}`;
+  $('updated').classList.toggle('ghost', !state.fetchedAt);
 
-  if (!destination) return show('Börja med att lägga till en destination.');
-  if (state.problem) return show(state.problem.text, state.problem.retry);
-  if (!state.position) return show('Letar efter din plats …');
-  if (state.hereId === destination.id) return show(`Du är redan vid ${destination.label}.`);
-  if (!state.journeys || state.journeysFor !== destination.id) return show('Hämtar resor …');
+  let mood = (boarded || bit) && !skipped ? 'calm' : !blocked && !skipped && !missed ? next?.status ?? 'idle' : 'idle';
+  if (mood === 'missed') mood = 'idle';
+  setMood(mood);
+  // Gångkortet och påminnelsen gäller bara en resa. När avgången är missad står de kvar men syns inte.
+  const tripShown = !blocked && !skipped && !boarded && !bit;
+  renderWalkCard(next, tripShown, Boolean(missed));
+  renderReminder(next, tripShown && !missed && !state.atStop);
+  $('hero').classList.toggle('waiting', !blocked && !skipped && !boarded && !bit);
 
-  const { next, later } = pickTrips(buildTrips(state.journeys, new Date()));
-  // Kommer du fram lika snabbt till fots föreslås ingen resa, bara promenaden.
-  const bit = Number.isFinite(destination.lat) ? lastBit(state.position, destination, next, new Date()) : null;
-  if (bit) {
-    const { headline, line } = lastBitMessage(bit, destination.label);
-    show(headline);
-    setStatus('calm');
-    $('advice').textContent = line;
+  if (skipped && destination) {
+    return showNote({
+      title: state.skipDone ?? 'Okej. Vi hörs imorgon.',
+      line: `Inga påminnelser om resan ${tripPhrase(label)} idag.`,
+      action: { text: 'Visa avgångar igen', run: unskip },
+    });
+  }
+  if (boarded && destination) {
+    const { trip } = boarded;
+    return showNote({
+      title: boardedHeadline(trip.time, label),
+      line: `Med ${tripName(trip, label)}. Framme cirka ${clock.format(trip.arrival)}.`,
+      accent: true,
+      share: tellWords(trip, label),
+      action: { text: 'Visa avgångar', run: () => { state.boarded = null; state.shown = null; render(); } },
+    });
+  }
+  if (bit && destination) {
+    const { headline, line } = lastBitMessage(bit, label);
+    return showNote({ title: headline, line, accent: true, share: tellWalkWords(bit, label) });
+  }
+  if (!blocked && missed) {
+    const { trip, until } = missed;
+    const message = departureMessage({ status: 'missed', slackMinutes: 0, time: trip.time }, label);
+    // Nedräkningen till nästa avgång står kvar i ringen, så att du ser hur länge du har på dig.
+    const after = next && next.key !== trip.key ? next : null;
+    showTrip({
+      headline: message.headline,
+      wait: after ? `${minutesToLeave(after.slackMinutes)} min` : message.wait,
+      caption: after ? `tills du går till ${clock.format(after.time)}` : message.caption,
+      leaveAt: null,
+      mood: 'idle',
+      name: tripName(trip, label),
+      missedSeconds: Math.max(0, Math.ceil((until - now) / 1000)),
+    });
+    const words = currentSkipWords();
+    renderToggle(words ? { text: words.button, on: false, run: askSkip, label: 'Strunta i resan idag' } : null);
+    $('skip-link').classList.add('ghost');
     return;
   }
-  if (!next) {
-    // SL ger bara tre resor åt gången. Har alla gått frågar vi efter nya, högst var tionde sekund.
-    if (Date.now() - lastAllMissed > 10000) {
+  if (blocked) {
+    if (!next && state.journeys && state.journeysFor === destination?.id && !state.problem && Date.now() - lastAllMissed > 10000) {
+      // SL ger bara tre resor åt gången. Har alla gått frågar vi efter nya, högst var tionde sekund.
       lastAllMissed = Date.now();
       refreshTrips();
     }
-    return show('Hittar ingen resa du hinner med just nu.');
+    return showNote({ title: blocked.text, action: blocked.action });
   }
 
-  state.next = next;
-  $('route').textContent = routeText(next, destination.label);
-  renderCompass();
+  const atStop = next.key === state.atStop?.key;
+  const message = atStop ? arrivedMessage(minutesToDeparture(next.slackMinutes), next.time) : departureMessage(next, label);
+  showTrip({
+    headline: message.headline,
+    wait: message.wait,
+    caption: message.caption,
+    leaveAt: next.leaveAt,
+    mood,
+    name: tripName(next, label),
+    line: tripLine(next, label, atStop),
+  });
+  const button = snoozeButton({ next, trips: state.trips, atStop: Boolean(state.atStop), snoozed: state.snoozed, now });
+  if (button.kind === 'snooze') renderToggle({ text: `Snooze ${button.minutes} min`, on: false, run: toggleSnooze, hint: 'Hoppa över den här avgången och ta nästa' });
+  else if (button.kind === 'undo') renderToggle({ text: 'Ångra snooze', on: true, run: toggleSnooze, disabled: !button.enabled });
+  else renderToggle(null);
+  // Vid hållplatsen finns inget att strunta i, men länken har kvar sin plats.
+  $('skip-link').classList.toggle('ghost', atStop);
+  $('skip-link').inert = atStop;
   if ($('walk').open) showWalkStop(next.stop);
-  renderReminder();
-  const message = departureMessage(next, destination.label);
-  setStatus(next.status);
-  $('retry').hidden = true;
-  $('verdict').textContent = message.headline;
-  $('time').textContent = message.wait;
-  $('advice').textContent = message.caption;
-  $('train').textContent = tripName(next, destination.label);
-  $('line').textContent = lineText(next);
-  renderLater(later.slice(0, LATER_COUNT));
+}
+
+// Snooze, Ångra snooze och knappen som struntar i resan delar plats och form.
+let toggleAction = null;
+function renderToggle(toggle) {
+  const button = $('snooze');
+  button.hidden = !toggle;
+  toggleAction = toggle?.run ?? null;
+  if (!toggle) return;
+  button.textContent = toggle.text;
+  button.setAttribute('aria-pressed', String(toggle.on));
+  button.disabled = Boolean(toggle.disabled);
+  if (toggle.label) button.setAttribute('aria-label', toggle.label); else button.removeAttribute('aria-label');
+  if (toggle.hint) button.title = toggle.hint; else button.removeAttribute('title');
+}
+
+function retry() {
+  state.problem = null;
+  render();
+  if (state.position) refreshTrips(); else startLocating();
 }
 
 function fillStationSelect(select, selected) {
@@ -621,13 +920,19 @@ $('nav-action').addEventListener('click', () => {
   if (state.draft) saveDraft(); else $('settings').close();
 });
 $('add-place').addEventListener('click', () => showPlaceForm());
+$('place-select').addEventListener('change', chooseFromMenu);
 $('remind').addEventListener('click', toggleReminder);
-$('compass').addEventListener('click', () => {
-  // Första trycket tar fram pilen, nästa öppnar gångvyn.
-  if (state.compassOffered) askForCompass(true);
-  else openWalkView();
-});
+$('compass').addEventListener('click', openWalkView);
 $('walk-back').addEventListener('click', () => $('walk').close());
+$('walk').addEventListener('close', () => { state.walkStop = null; renderArrows(); });
+$('snooze').addEventListener('click', () => toggleAction?.());
+$('skip-link').addEventListener('click', askSkip);
+$('skip-yes').addEventListener('click', () => { $('skip-dialog').close(); skipToday(); });
+$('skip-no').addEventListener('click', () => $('skip-dialog').close());
+$('skip-dialog').addEventListener('click', (event) => { if (event.target === $('skip-dialog')) $('skip-dialog').close(); });
+$('next-in').addEventListener('click', () => { state.missed = null; state.shown = nextTrip(); render(); });
+$('tell').addEventListener('click', tell);
+$('note-action').addEventListener('click', () => noteAction?.());
 $('delete-place').addEventListener('click', deleteDraft);
 $('place-form').addEventListener('submit', (event) => {
   event.preventDefault();
@@ -637,11 +942,6 @@ $('place-label').addEventListener('input', renderDraft);
 $('address').addEventListener('input', onAddressInput);
 $('use-location').addEventListener('click', useCurrentLocation);
 $('start-station').addEventListener('change', pickStartManually);
-$('retry').addEventListener('click', () => {
-  state.problem = null;
-  render();
-  if (state.position) refreshTrips(); else startLocating();
-});
 
 if (state.compassOffered) askForCompass(false); else listenToCompass();
 state.metro = await (await fetch('data/metro.json')).json();
@@ -649,6 +949,7 @@ migratePlaces();
 fillStationSelect($('start-station'), '');
 $('start-station').prepend(new Option('Välj station', '', true, true));
 render();
+requestAnimationFrame(drawRing);
 if (state.places.length) startLocating(); else openSettings();
 setInterval(render, 1000);
 setInterval(() => { if (!document.hidden) refreshTrips(); }, REFRESH_MS);
