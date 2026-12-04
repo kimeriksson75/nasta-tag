@@ -289,8 +289,7 @@ export function lastBit(position, place, best, now) {
 
 export function lastBitMessage({ minutes, arrival }, label = null) {
   const headline = pick(LAST_BIT_HEADLINES, new Date(arrival.getTime() - minutes * 60000), 40);
-  const words = ARRIVAL_WORDS[label] ?? 'framme';
-  return { headline, line: `${minutes} min promenad, ${words} ${stockholmClock.format(arrival)}.` };
+  return { headline, line: `${minutes} min promenad, ${arrivalPhrase(label, arrival)}.` };
 }
 
 const TRIP_PHRASES = { Hem: 'hem', Jobbet: 'till jobbet' };
@@ -391,4 +390,191 @@ export function nextDestination(places, activeId, hereId, now, chosenId = null) 
   return others.find((place) => place.id !== hereId && open(place))
     ?? [active, ...others].find((place) => place.id === hereId && open(place))
     ?? active;
+}
+
+// Resten av skärmen, samma regler och ord som i appen. Filen i appen står inom parentes.
+
+const nounOf = (mode) => (MODES[mode] ?? OTHER_MODE).noun;
+const WORK = 'Jobbet';
+const HOME = 'Hem';
+const MONDAY = 2;
+const FRIDAY = 6;
+
+// När du är framme, med platsens ord: "hemma 08:02", "på jobbet 08:02", annars "framme 08:02" (Board.swift).
+export function arrivalPhrase(label, arrival) {
+  return `${ARRIVAL_WORDS[label] ?? 'framme'} ${stockholmClock.format(arrival)}`;
+}
+
+// Raden under resan: linjen, hållplatsen, bytena och när du är framme. Riktningen behövs först
+// vid perrongen, så hemma och på väg får ankomsten dess plats (Board.swift).
+export function tripLine(trip, label, atStop) {
+  const line = atStop ? lineText(trip) : `${(MODES[trip.mode] ?? OTHER_MODE).line} ${trip.line}`;
+  return [`${line} från ${trip.stop.name}`, ...trip.transfers.map((stop) => `byte ${stop}`), arrivalPhrase(label, trip.arrival)].join(' · ');
+}
+
+// Hela minuter tills du behöver gå, rundat nedåt. Vid hållplatsen räknas de uppåt, noll sista minuten.
+export const minutesToLeave = (slackMinutes) => Math.max(0, Math.floor(slackMinutes));
+export const minutesToDeparture = (slackMinutes) => (slackMinutes < 1 ? 0 : Math.ceil(slackMinutes));
+
+// Ringen fylls efter hur lång tid som är kvar, en kvart är full ring (Palette.swift).
+export const RING_FULL_MINUTES = 15;
+export function ringFraction(leaveAt, status, now) {
+  if (!leaveAt || !['calm', 'hurry', 'rush'].includes(status)) return 0;
+  return Math.min(1, Math.max(0, (leaveAt - now) / 60000 / RING_FULL_MINUTES));
+}
+
+// Snooze (Trips.swift). Resan du får om du snoozar: den bästa av dem du kan gå till senare.
+export function snoozeTarget(trip, trips) {
+  return pickTrips(trips.filter((t) => t.leaveAt > trip.leaveAt)).next;
+}
+
+// Knappen under resan. Den syns alltid när det finns en senare avgång att byta till, utom vid hållplatsen.
+// { kind: 'snooze', minutes } | { kind: 'undo', enabled } | { kind: 'none' }
+export function snoozeButton({ next, trips, atStop, snoozed, now }) {
+  if (snoozed) return { kind: 'undo', enabled: snoozed.leaveAt > now };
+  const later = atStop ? null : snoozeTarget(next, trips);
+  if (!later) return { kind: 'none' };
+  return { kind: 'snooze', minutes: Math.max(1, Math.round((later.leaveAt - next.leaveAt) / 60000)) };
+}
+
+// Strunta i resan (Board.swift, Moments.swift). Appen håller med, den ifrågasätter inte.
+const SKIP_BUTTONS = ['Fuck it.', 'Skit i det.'];
+const SKIP_BUTTONS_WORK = ['Sängen vinner.', 'Jobbet klarar sig.'];
+const SKIP_BUTTONS_HOME = ['En öl till.', 'Vi tar en till.'];
+const SKIP_BUTTONS_OTHER = ['Inte idag.'];
+const SKIP_ASKS = ['Dra en rövare?', 'Strunta i det idag?', 'Ska vi skippa idag?'];
+const SKIP_ASKS_WORK = ['Ledig idag?', 'Ta en spontan ledig dag?'];
+const SKIP_DONES = ['Snyggt. Vi hörs imorgon.', 'Livet är mer än tidtabeller.',
+  'Klokt? Oklart. Skönt? Absolut.', 'Bra val. {N} klarar sig.'];
+const SKIP_DONES_WORK = ['Ibland vinner soffan.'];
+export const SKIP_CONFIRM = 'Ja!';
+export const SKIP_CANCEL = 'Nej 🙁';
+
+function momentSkipDones(label, time) {
+  const day = stockholmWeekday(time);
+  if (label === WORK) return day === FRIDAY ? ['Långhelg. Snyggt.'] : day === MONDAY ? ['Måndagen kan vänta.'] : [];
+  if (label === HOME) return day === FRIDAY ? ['Fredag. Du förtjänar det.'] : [];
+  return [];
+}
+
+export function skipWords(label, time, mode) {
+  const extra = label === WORK ? SKIP_BUTTONS_WORK : label === HOME ? SKIP_BUTTONS_HOME : SKIP_BUTTONS_OTHER;
+  const button = pick([...SKIP_BUTTONS, ...extra], time, 5);
+  const ask = pick([...SKIP_ASKS, ...(label === WORK ? SKIP_ASKS_WORK : [])], time, 6, button);
+  const noun = nounOf(mode);
+  const dones = withMoment([...SKIP_DONES, ...(label === WORK ? SKIP_DONES_WORK : [])], momentSkipDones(label, time));
+  const done = pick(dones, time, 7, button).replace('{N}', noun[0].toUpperCase() + noun.slice(1));
+  return { button, ask, detail: `Vi slutar påminna dig om ${noun} idag.`, done };
+}
+
+// Dagen i Stockholm, så att ett "strunta i det" gäller till midnatt (Glance.swift).
+const stockholmDayFormat = new Intl.DateTimeFormat('sv-SE', {
+  year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'Europe/Stockholm',
+});
+export const stockholmDay = (date) => stockholmDayFormat.format(date);
+export const skipKey = (placeId, now) => `${placeId}|${stockholmDay(now)}`;
+
+// Framme vid hållplatsen (Arrival.swift). En station är stor och GPS:en osäker, så framme räknas generöst.
+export const AT_STOP_METERS = 75;
+export const LEFT_STOP_METERS = 250;
+export const LEFT_PLACE_MARGIN_METERS = 30;
+
+export function isAtStop(position, stop, accuracy = 0) {
+  return distanceMeters(position, stop) <= Math.max(AT_STOP_METERS, Math.min(accuracy, 100));
+}
+
+// Du är kvar vid platsen och inte vid hållplatsen intill, till exempel bussen utanför porten.
+export function isStillAt(place, position, stop) {
+  if (!place) return false;
+  return distanceMeters(position, stop) + LEFT_PLACE_MARGIN_METERS >= distanceMeters(position, place);
+}
+
+// Resan när du står vid hållplatsen: ingen gångväg kvar, och lugnt ända tills tåget går.
+export function arrivedTrip(trip, now) {
+  const slackMinutes = (trip.time - now) / 60000;
+  return { ...trip, leaveAt: trip.time, walkMinutes: 0, walkMeters: 0, slackMinutes, status: slackMinutes < 0 ? 'missed' : 'calm' };
+}
+
+// Avgången att vänta på när du kommer fram: bland dem som går härifrån, den som är framme först.
+export function tripAtStop(trips, position, now, { accuracy = 0, place = null } = {}) {
+  return pickTrips(trips
+    .filter((trip) => trip.time > now && isAtStop(position, trip.stop, accuracy) && !isStillAt(place, position, trip.stop))
+    .map((trip) => arrivedTrip(trip, now))).next;
+}
+
+// Vad som händer med en låst avgång: 'waiting', 'boarded' (du åkte med) eller 'left' (du gick därifrån).
+export function stopOutcome(trip, position, now) {
+  const away = position ? distanceMeters(position, trip.stop) > LEFT_STOP_METERS : false;
+  if (now >= trip.time) return 'boarded';
+  if (away) return trip.time - now < 60000 ? 'boarded' : 'left';
+  return 'waiting';
+}
+
+const ARRIVED_HEADLINES = ['Snyggt, du hann.', 'Framme i tid.', 'Där satt den.', 'Bara att vänta.'];
+const ARRIVED_CAPTIONS = ['kvar till', 'att vänta på', 'tills det är dags för'];
+const BOARDED_HEADLINES = ['Trevlig resa.', 'Luta dig tillbaka.', 'Bra jobbat. Trevlig resa.'];
+
+// Orden medan du väntar vid hållplatsen. Sista minuten står det "Strax går", aldrig 0 min.
+export function arrivedMessage(minutes, time) {
+  const headline = pick(ARRIVED_HEADLINES, time, 20);
+  if (minutes < 1) return { headline, wait: 'Strax', caption: 'går' };
+  return { headline, wait: `${minutes} min`, caption: pick(ARRIVED_CAPTIONS, time, 21, headline) };
+}
+
+function momentBoarded(label, time) {
+  const hour = stockholmHour(time);
+  const day = stockholmWeekday(time);
+  if (label === WORK) return day === FRIDAY ? ['Sista dagen. Kör hårt.'] : hour < 11 ? ['Ha en bra dag.'] : [];
+  if (label === HOME) {
+    if (day === FRIDAY && hour >= 14) return ['Trevlig helg.'];
+    return hour >= 16 || hour < 4 ? ['Trevlig kväll.'] : [];
+  }
+  return [];
+}
+
+export function boardedHeadline(time, label = null) {
+  return pick(withMoment(BOARDED_HEADLINES, momentBoarded(label, time)), time, 22);
+}
+
+// Säg till (Tell.swift, LastBit.swift). Det ska låta som du: ingen länk, ingen adress, ingen hållplats.
+const TELL_HOME = ['Sitter på {n}. Hemma {t}, sätt på något gott.', 'På {n} nu. Hemma {t}, gör plats i soffan.',
+  'Hann med {n}. Hemma {t}, applåder mottages.', 'På {n}. Hemma {t}. Längtar redan.'];
+const TELL_HOME_LATE = ['På {n}. Hemma {t}. Väck mig inte om jag somnar på soffan.', 'Sitter på {n}. Hemma {t}, jag tassar in.',
+  'På {n} nu. Hemma {t}. Lämna en lampa tänd.'];
+const TELL_HOME_DAY = ['Sitter på {n}. Hemma {t}.', 'På {n} nu. Hemma {t}, sätt på kaffet.', 'Hann med {n}. Hemma {t}, applåder mottages.'];
+const TELL_WORK = ['På {n}. Inne {t}. Börja utan mig, men inte kaffet.', 'Sitter på {n}. Inne {t}, håll en stol varm.',
+  'Hann med {n}. Inne {t}. Se upptagna ut.'];
+const TELL_OTHER = ['På väg {p}. Framme {t}. Ingen återvändo nu.', 'Sitter på {n} {p}. Framme {t}.', 'Hann med {n}. Framme {t}, applåder mottages.'];
+const TELL_WALK_HOME = ['Promenerar hem nu. Hemma {t}.', 'Sista biten nu. Hemma {t}, sätt på något gott.', 'Snart där. Hemma {t}.'];
+const TELL_WALK_WORK = ['Går sista biten. Inne {t}.', 'Snart där. Inne {t}, håll en stol varm.'];
+const TELL_WALK_OTHER = ['Sista biten till fots. Framme {t}.', 'Snart där. Framme {t}.'];
+
+const tellButton = (label) => (label === HOME ? 'Säg till hemma' : label === WORK ? 'Säg till jobbet' : 'Säg till');
+
+// Med ett byte kvar är tiden ett löfte, så då står det "runt".
+export function tellWords(trip, label) {
+  const hour = stockholmHour(trip.arrival);
+  const list = label === HOME ? (hour >= 22 || hour < 5 ? TELL_HOME_LATE : hour >= 16 ? TELL_HOME : TELL_HOME_DAY)
+    : label === WORK ? TELL_WORK : TELL_OTHER;
+  const clock = stockholmClock.format(trip.arrival);
+  const message = pick(list, trip.time, 30)
+    .replace('{n}', nounOf(trip.mode))
+    .replace('{t}', trip.transfers.length ? `runt ${clock}` : clock)
+    .replace('{p}', tripPhrase(label));
+  return { button: tellButton(label), message };
+}
+
+export function tellWalkWords({ arrival }, label) {
+  const list = label === HOME ? TELL_WALK_HOME : label === WORK ? TELL_WALK_WORK : TELL_WALK_OTHER;
+  return { button: tellButton(label), message: pick(list, arrival, 41).replace('{t}', stockholmClock.format(arrival)) };
+}
+
+// Gångvägen som är kvar. SL:s gångväg räknades från där resan hämtades, så den skalas med
+// fågelvägen nu och krymper medan du går (Arrival.swift).
+export function walkLeft(position, stop, walkMeters, fetchedFrom) {
+  const straight = distanceMeters(position, stop);
+  if (!(walkMeters > 0) || !fetchedFrom) return straight;
+  const then = distanceMeters(fetchedFrom, stop);
+  if (then <= 1) return straight;
+  return straight * Math.min(2, Math.max(1, walkMeters / then));
 }

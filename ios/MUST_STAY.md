@@ -42,6 +42,9 @@ En ändring av något här beslutas med Kim först och skrivs in här i samma co
   bara promenaden och när du är framme. Gäller när du har klivit av vid din station och när du är nära.
   Samma regel på webben (`LastBitTests`, `test/logic.test.js`).
 - Ingenting på skärmen flyttar sig när text eller resa byts.
+- Webben på medgesej.se/nasta-tag/ har samma huvudskärm, lägen och ord, med samma regler
+  (`test/screen.test.js`). Där heter Följ "Påminn mig" och går via serverns notiser. Ändras något
+  i tabellerna ovan ändras webben i samma commit.
 
 ## Före varje bygge till TestFlight
 
