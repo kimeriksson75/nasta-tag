@@ -5,6 +5,7 @@ const THEMES = {
   idle: { land: '#14171c', park: '#1a2420', water: '#10262f', building: '#1b1f26', road: '#3a424e', label: '#aab2bd', route: '#f5f6f7', halo: '#14171c' },
   calm: { land: '#157a4b', park: '#1a8755', water: '#0f6461', building: '#1b8656', road: '#4aa67b', label: '#e3f5ec', route: '#ffffff', halo: '#157a4b' },
   hurry: { land: '#f2b632', park: '#e9ad2b', water: '#d9a02b', building: '#eaaf2e', road: '#f9dc8f', label: '#3d3214', route: '#14171c', halo: '#f2b632' },
+  rest: { land: '#1d4f7a', park: '#215a85', water: '#173f63', building: '#225784', road: '#5b8fbf', label: '#e6f1ff', route: '#ffffff', halo: '#1d4f7a' },
   rush: { land: '#d92d2d', park: '#cf2a2a', water: '#b52323', building: '#cf3030', road: '#ea7272', label: '#ffe5e5', route: '#ffffff', halo: '#d92d2d' },
 };
 const ZOOM = 17;

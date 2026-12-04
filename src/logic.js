@@ -419,6 +419,8 @@ export const minutesToDeparture = (slackMinutes) => (slackMinutes < 1 ? 0 : Math
 // Ringen fylls efter hur lång tid som är kvar, en kvart är full ring (Palette.swift).
 export const RING_FULL_MINUTES = 15;
 export function ringFraction(leaveAt, status, now) {
+  // Framme: ringen sluter sig. Minuterna i mitten räknar ner, ringen säger att du klarade det.
+  if (leaveAt && status === 'rest') return leaveAt > now ? 1 : 0;
   if (!leaveAt || !['calm', 'hurry', 'rush'].includes(status)) return 0;
   return Math.min(1, Math.max(0, (leaveAt - now) / 60000 / RING_FULL_MINUTES));
 }
@@ -496,10 +498,32 @@ export function arrivedTrip(trip, now) {
 }
 
 // Avgången att vänta på när du kommer fram: bland dem som går härifrån, den som är framme först.
+// Kommer två fram samtidigt är det den som går först: du står ju redan på perrongen.
 export function tripAtStop(trips, position, now, { accuracy = 0, place = null } = {}) {
-  return pickTrips(trips
+  return pickAtStop(trips
     .filter((trip) => trip.time > now && isAtStop(position, trip.stop, accuracy) && !isStillAt(place, position, trip.stop))
-    .map((trip) => arrivedTrip(trip, now))).next;
+    .map((trip) => arrivedTrip(trip, now)));
+}
+
+// Snabbast fram, och vid lika det tåg som går först. Hemifrån är det tvärtom (pickTrips).
+export function pickAtStop(trips) {
+  return trips.filter((trip) => trip.status !== 'missed').reduce((best, trip) => (
+    !best || trip.arrival < best.arrival || (+trip.arrival === +best.arrival && trip.time < best.time) ? trip : best
+  ), null);
+}
+
+// Ett tåg från samma hållplats som går före det låsta och är framme minst lika tidigt, eller null.
+export function earlierAtStop(locked, trips, now) {
+  return pickAtStop(trips
+    .filter((trip) => trip.key !== locked.key && trip.stop.name === locked.stop.name && trip.time > now
+      && trip.time < locked.time && trip.arrival <= locked.arrival)
+    .map((trip) => arrivedTrip(trip, now)));
+}
+
+// Läget på skärmen. Står du vid hållplatsen och tåget inte har gått är det 'rest': du hann.
+export function screenMood(status, atStop) {
+  if (atStop && status === 'calm') return 'rest';
+  return ['calm', 'hurry', 'rush'].includes(status) ? status : 'idle';
 }
 
 // Vad som händer med en låst avgång: 'waiting', 'boarded' (du åkte med) eller 'left' (du gick därifrån).
@@ -510,8 +534,8 @@ export function stopOutcome(trip, position, now) {
   return 'waiting';
 }
 
-const ARRIVED_HEADLINES = ['Snyggt, du hann.', 'Framme i tid.', 'Där satt den.', 'Bara att vänta.'];
-const ARRIVED_CAPTIONS = ['kvar till', 'att vänta på', 'tills det är dags för'];
+export const ARRIVED_HEADLINES = ['Yes, du hann.', 'Du klarade det.', 'Där satt den.', 'Snyggt, du hann.'];
+export const ARRIVED_CAPTIONS = ['att pusta ut', 'i lugn och ro', 'att bara vara'];
 const BOARDED_HEADLINES = ['Trevlig resa.', 'Luta dig tillbaka.', 'Bra jobbat. Trevlig resa.'];
 
 // Orden medan du väntar vid hållplatsen. Sista minuten står det "Strax går", aldrig 0 min.

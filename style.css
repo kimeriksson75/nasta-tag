@@ -1,5 +1,6 @@
 /* Ring A, samma som appen (Palette.swift): mörk botten överallt, och läget syns i en enda färg
-   på ringen, rubriken och knappen. Grönt gott om tid, gult skorna på, rött spring, grått utan tåg. */
+   på ringen, rubriken och knappen. Grönt gott om tid, gult skorna på, rött spring, grått utan tåg.
+   Framme vid hållplatsen sluter sig ringen i himmelsblått och andas: du hann. */
 :root {
   color-scheme: dark;
   --bg: #0e0f12;
@@ -15,6 +16,7 @@
 html[data-status="calm"] { --accent: #3ddc97; }
 html[data-status="hurry"] { --accent: #ffc24b; }
 html[data-status="rush"] { --accent: #ff5a5f; }
+html[data-status="rest"] { --accent: #8ec5ff; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; }
@@ -47,10 +49,17 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-con
 #verdict, #note-title { font-size: 22px; font-weight: 900; line-height: 1.25; }
 #verdict, #note-title.accent { color: var(--accent); transition: color .5s ease-in-out; }
 #ring { position: relative; width: var(--ring); aspect-ratio: 1; margin: 32px auto 28px; container-type: inline-size; }
-#ring svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
+#ring svg { display: block; width: 100%; height: 100%; overflow: visible; transform: rotate(-90deg); }
 #ring circle { fill: none; stroke-width: 14; }
 #ring .track { stroke: var(--track); }
 #ring-fill { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 772.83; transition: stroke .5s ease-in-out, opacity .3s; }
+/* Framme: ringen sluter sig, en våg går ut, och sedan andas den i lugn takt (Palette.swift, LiveRing.swift). */
+#ring .glow, #ring .wave { stroke: var(--accent); opacity: 0; }
+html[data-status="rest"] #ring-fill { transition: stroke .8s ease-in-out, stroke-dashoffset 1.1s cubic-bezier(.3, 0, .2, 1), opacity .3s; }
+html[data-status="rest"] #ring .glow { stroke-width: 24; filter: blur(9px); animation: breathe 5.5s ease-in-out infinite; }
+html[data-status="rest"] #ring .wave { transform-origin: 130px 130px; animation: made-it 1.4s cubic-bezier(.2, .7, .3, 1) 1.1s 1 both; }
+@keyframes breathe { 0%, 100% { opacity: .18; stroke-width: 20; } 50% { opacity: .4; stroke-width: 34; } }
+@keyframes made-it { from { opacity: .6; transform: scale(1); stroke-width: 14; } to { opacity: 0; transform: scale(1.16); stroke-width: 4; } }
 .ring-text { position: absolute; inset: 30% 19%; display: flex; flex-direction: column; align-items: center; justify-content: center; }
 #time { font-size: 18cqw; font-weight: 900; line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #advice { margin-top: 4px; color: var(--muted); font-size: 15px; font-weight: 600; line-height: 1.2; }
@@ -86,7 +95,11 @@ footer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; color:
 #compass-stop { overflow: hidden; color: var(--muted); font-size: 15px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
 #compass .chevron { flex: none; color: var(--ink); }
 .arrow { display: inline-flex; flex: none; transform: rotate(var(--arrow, 0deg)); transition: transform .2s ease-out; }
-@media (prefers-reduced-motion: reduce) { .arrow, #ring-fill, #verdict { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .arrow, #ring-fill, #verdict, html[data-status="rest"] #ring-fill { transition: none; }
+  html[data-status="rest"] #ring .glow { animation: none; opacity: .28; }
+  html[data-status="rest"] #ring .wave { animation: none; }
+}
 #start-picker { display: grid; gap: 4px; font-size: 15px; text-align: left; }
 footer select { min-height: 44px; padding: 0 8px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: inherit; }
 .credit { font-size: 11px; opacity: .7; }

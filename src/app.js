@@ -1,5 +1,5 @@
 import {
-  addressSuggestions, arrivedMessage, arrivedTrip, bearingDegrees, boardedHeadline, buildTrips, departureMessage,
+  addressSuggestions, arrivedMessage, arrivedTrip, earlierAtStop, screenMood, bearingDegrees, boardedHeadline, buildTrips, departureMessage,
   distanceMeters, distanceText, lastBit, lastBitMessage, minutesToDeparture, minutesToLeave, nextDestination, pickTrips,
   placeAt, ringFraction, routeBearing, skipKey, skipWords, snoozeButton, stopOutcome, tellWalkWords, tellWords,
   tripAtStop, tripLine, tripName, tripPhrase, walkLeft, walkSteps, isAtStop,
@@ -205,7 +205,10 @@ function noticeArrival() {
     state.boarded = null;
   }
   if (state.atStop) {
-    const current = trips.find((trip) => trip.key === state.atStop.key) ?? state.atStop;
+    let current = trips.find((trip) => trip.key === state.atStop.key) ?? state.atStop;
+    // Kommer ett tåg före det låsta som är framme lika tidigt byter låset till det.
+    const earlier = earlierAtStop(current, trips, now);
+    if (earlier) current = trips.find((trip) => trip.key === earlier.key) ?? current;
     state.atStop = current;
     const outcome = stopOutcome(current, position, now);
     if (outcome === 'waiting') return;
@@ -632,8 +635,8 @@ function render() {
   $('updated').textContent = `Uppdaterad ${clock.format(state.fetchedAt ?? now)}`;
   $('updated').classList.toggle('ghost', !state.fetchedAt);
 
-  let mood = (boarded || bit) && !skipped ? 'calm' : !blocked && !skipped && !missed ? next?.status ?? 'idle' : 'idle';
-  if (mood === 'missed') mood = 'idle';
+  const mood = (boarded || bit) && !skipped ? 'calm'
+    : screenMood(!blocked && !skipped && !missed ? next?.status : null, Boolean(state.atStop));
   setMood(mood);
   // Gångkortet och påminnelsen gäller bara en resa. När avgången är missad står de kvar men syns inte.
   const tripShown = !blocked && !skipped && !boarded && !bit;
