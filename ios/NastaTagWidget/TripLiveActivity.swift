@@ -16,7 +16,7 @@ struct TripLiveActivity: Widget {
                 .activitySystemActionForegroundColor(Mood(state.status).ink)
         } dynamicIsland: { context in
             let state = context.state.shown(stale: context.isStale)
-            let mood = Mood(state.status)
+            let mood = screenMood(state.status, atStop: state.arrived == true && state.boarded != true)
             let message = state.message(label: context.attributes.label)
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
@@ -94,7 +94,7 @@ struct LockScreenView: View {
     let label: String
 
     var body: some View {
-        let mood = Mood(state.status)
+        let mood = screenMood(state.status, atStop: state.arrived == true && state.boarded != true)
         let message = state.message(label: label)
         let words = skipWords(label: label, trainTime: state.trainTime, mode: state.mode)
         if state.boarded == true {

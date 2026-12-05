@@ -14,16 +14,34 @@ struct LiveRing: View {
     var lineWidth: CGFloat
 
     @State private var memory = RingMemory()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 60)) { context in
             let target = ringTarget(leaveAt: leaveAt, mood: mood, now: context.date)
             let drawn = memory.draw(target: RingState(fraction: target.fraction, color: RGB(hex: target.mood.accentHex)),
-                                    identity: "\(key ?? "")|\(target.mood)", at: context.date)
+                                    identity: "\(key ?? "")|\(target.mood)", at: context.date,
+                                    duration: target.mood == .rest ? RingMemory.arrivalDuration : RingMemory.duration)
             // En rund ände ritar en prick även när ringen är tom, så den tonas bort sista biten.
             let visible: Double = min(1, drawn.fraction * 100)
+            let resting = target.mood == .rest
+            // Framme andas ringen, och i ögonblicket du kommer fram går en våg ut från den: yes, du hann.
+            let inhale = resting ? (reduceMotion ? 0.5 : breath(at: context.date)) : 0
+            let wave = resting && !reduceMotion ? memory.arrivalWave(at: context.date) : nil
             ZStack {
                 Circle().stroke(Color(hex: "#23262D"), lineWidth: lineWidth)
+                if resting {
+                    Circle()
+                        .stroke(drawn.color.color, lineWidth: lineWidth * (1.4 + 0.8 * inhale))
+                        .blur(radius: lineWidth * (0.8 + 0.6 * inhale))
+                        .opacity((0.18 + 0.22 * inhale) * visible)
+                }
+                if let wave {
+                    Circle()
+                        .stroke(drawn.color.color, lineWidth: lineWidth * (1 - wave * 0.7))
+                        .scaleEffect(1 + wave * 0.16)
+                        .opacity(0.6 * (1 - wave))
+                }
                 Circle()
                     .trim(from: 0, to: drawn.fraction)
                     .stroke(drawn.color.color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
@@ -51,16 +69,24 @@ final class RingMemory {
     private var start = Date.distantPast
     /// Samma tid som rubriken och knappen tonar över på.
     static let duration = 0.5
+    /// När du kommer fram sluter sig ringen lite långsammare, så att man hinner se det.
+    static let arrivalDuration = 1.1
+    /// Vågen som går ut från ringen när den har slutit sig.
+    static let waveDuration = 1.4
+    private var transition = duration
+    private var arrivedAt: Date?
 
-    func draw(target: RingState, identity: String, at date: Date) -> RingState {
+    func draw(target: RingState, identity: String, at date: Date, duration: Double = RingMemory.duration) -> RingState {
         if let lastIdentity, lastIdentity != identity {
             from = last
             start = date
+            transition = duration
+            arrivedAt = identity.hasSuffix("|rest") && !lastIdentity.hasSuffix("|rest") ? date : nil
         }
         lastIdentity = identity
         var state = target
         if let from {
-            let p = min(1, max(0, date.timeIntervalSince(start) / Self.duration))
+            let p = min(1, max(0, date.timeIntervalSince(start) / transition))
             let t = p < 0.5 ? 2 * p * p : 1 - pow(-2 * p + 2, 2) / 2 // mjuk in och ut
             state = RingState(fraction: from.fraction + (target.fraction - from.fraction) * t,
                               color: from.color.mix(target.color, t))
@@ -68,6 +94,15 @@ final class RingMemory {
         }
         last = state
         return state
+    }
+
+    /// Hur långt vågen har kommit, 0 till 1, eller nil när den inte syns. Den börjar när ringen har slutit sig.
+    func arrivalWave(at date: Date) -> Double? {
+        guard let arrivedAt else { return nil }
+        let p = (date.timeIntervalSince(arrivedAt) - transition) / Self.waveDuration
+        guard p >= 0 else { return nil }
+        guard p < 1 else { self.arrivedAt = nil; return nil }
+        return 1 - pow(1 - p, 3) // snabbt ut, mjukt stopp
     }
 }
 

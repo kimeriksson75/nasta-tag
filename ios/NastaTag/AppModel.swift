@@ -309,7 +309,11 @@ final class AppModel: NSObject, CLLocationManagerDelegate {
         }
         if let locked = atStop {
             // Samma avgång med SL:s senaste tid, om den finns kvar i svaren.
-            let current = trips.first { $0.key == locked.key } ?? locked
+            var current = trips.first { $0.key == locked.key } ?? locked
+            // Kommer ett tåg före det låsta som är framme lika tidigt byter låset till det.
+            if let earlier = earlierAtStop(current, in: trips, now: now) {
+                current = trips.first { $0.key == earlier.key } ?? current
+            }
             atStop = current
             switch stopOutcome(current, position: position, now: now) {
             case .waiting: return

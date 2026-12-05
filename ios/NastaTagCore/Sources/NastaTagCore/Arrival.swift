@@ -38,15 +38,33 @@ public func arrivedTrip(_ trip: Trip, now: Date) -> Trip {
 }
 
 /// Avgången att vänta på när du kommer fram: bland dem som går härifrån och inte har gått än,
-/// den som är framme först.
+/// den som är framme först. Kommer två fram samtidigt, till exempel för att båda hinner samma buss
+/// efter bytet, är det den som går först: du står ju redan på perrongen och kliver på första tåget.
 /// `place` är platsen du står vid, om du är vid en av dina. Bor du granne med en busshållplats är du
 /// hemma, inte framme vid bussen: då räknas du som framme först när du är tydligt närmare hållplatsen
 /// än platsen. Annars låstes bussen utanför porten och Snooze försvann medan du var kvar inne.
 public func tripAtStop(_ trips: [Trip], position: Coordinate, accuracy: Double = 0, now: Date, place: Coordinate? = nil) -> Trip? {
-    pickTrips(trips.filter { trip in
+    pickAtStop(trips.filter { trip in
         trip.time > now && isAtStop(position, trip.stop, accuracy: accuracy)
             && !isStillAt(place, position: position, stop: trip.stop)
-    }.map { arrivedTrip($0, now: now) }).next
+    }.map { arrivedTrip($0, now: now) })
+}
+
+/// Snabbast fram, och vid lika det tåg som går först. Hemifrån är det tvärtom (`pickTrips`),
+/// där vinner den du kan gå senare till.
+public func pickAtStop(_ trips: [Trip]) -> Trip? {
+    trips.filter { $0.status != .missed }.min { a, b in
+        a.arrival != b.arrival ? a.arrival < b.arrival : a.time < b.time
+    }
+}
+
+/// Ett tåg från samma hållplats som går före det låsta och är framme minst lika tidigt, eller nil.
+/// Då byter låset till det, så att nedräkningen gäller tåget som faktiskt kommer först.
+public func earlierAtStop(_ locked: Trip, in trips: [Trip], now: Date) -> Trip? {
+    pickAtStop(trips.filter { trip in
+        trip.key != locked.key && trip.stop.name == locked.stop.name && trip.time > now
+            && trip.time < locked.time && trip.arrival <= locked.arrival
+    }.map { arrivedTrip($0, now: now) })
 }
 
 /// Så mycket närmare hållplatsen än platsen du måste vara, så att GPS:en inte hoppar fram och tillbaka.
@@ -70,10 +88,10 @@ public func stopOutcome(_ trip: Trip, position: Coordinate?, now: Date) -> StopO
 }
 
 extension Voice {
-    /// Rubriken när du står vid hållplatsen. Kortet under säger redan att du är där.
-    public static let arrivedHeadlines = ["Snyggt, du hann.", "Framme i tid.", "Där satt den.", "Bara att vänta."]
-    /// Raden under minuterna, som slutar där avgångens namn tar vid.
-    public static let arrivedCaptions = ["kvar till", "att vänta på", "tills det är dags för"]
+    /// Rubriken när du står vid hållplatsen: känslan av att du hann. Kortet under säger redan var du är.
+    public static let arrivedHeadlines = ["Yes, du hann.", "Du klarade det.", "Där satt den.", "Snyggt, du hann."]
+    /// Raden under minuterna. Hela tankar, som inte hänger i luften: tåget står ju på raden under ringen.
+    public static let arrivedCaptions = ["att pusta ut", "i lugn och ro", "att bara vara"]
     /// När tåget har gått med dig.
     public static let boardedHeadlines = ["Trevlig resa.", "Luta dig tillbaka.", "Bra jobbat. Trevlig resa."]
 }

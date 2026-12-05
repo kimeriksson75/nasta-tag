@@ -11,7 +11,8 @@ struct ContentView: View {
 
     private var mood: Mood {
         if (model.boarded != nil || model.lastBit != nil) && !model.isSkipped { return Mood(.calm) }
-        return Mood(model.blocker == nil && !model.isSkipped && model.missed == nil ? model.next?.status : nil)
+        return screenMood(model.blocker == nil && !model.isSkipped && model.missed == nil ? model.next?.status : nil,
+                          atStop: model.atStop != nil)
     }
 
     var body: some View {
@@ -31,6 +32,9 @@ struct ContentView: View {
         .tint(mood.ink)
         .fontDesign(.rounded)
         .animation(.easeInOut(duration: 0.5), value: model.next?.status)
+        .animation(.easeInOut(duration: 0.8), value: mood)
+        // Framme: en kort, glad knackning i handen. Yes, du hann.
+        .sensoryFeedback(.success, trigger: model.atStop?.key) { old, new in old == nil && new != nil }
         .preferredColorScheme(.dark)
         .overlay { skipDialog }
         .animation(.easeOut(duration: 0.2), value: askSkip)

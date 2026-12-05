@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  arrivalPhrase, arrivedMessage, arrivedTrip, boardedHeadline, isAtStop, minutesToDeparture, ringFraction, skipKey,
+  ARRIVED_CAPTIONS, ARRIVED_HEADLINES, arrivalPhrase, arrivedMessage, arrivedTrip, earlierAtStop, pickTrips, screenMood, boardedHeadline, isAtStop, minutesToDeparture, ringFraction, skipKey,
   skipWords, snoozeButton, snoozeTarget, stockholmDay, stopOutcome, tellWalkWords, tellWords, tripAtStop, tripLine,
   walkLeft, words,
 } from '../src/logic.js';
@@ -168,4 +168,35 @@ test('ringen är full vid en kvart och tom utan resa', () => {
   assert.equal(ringFraction(new Date(now.getTime() - minute), 'rush', now), 0);
   assert.equal(ringFraction(new Date(now.getTime() + 10 * minute), 'missed', now), 0);
   assert.equal(ringFraction(null, 'calm', now), 0);
+});
+
+// MARK: Rätt tåg på perrongen, och känslan av att du hann (ArrivalTests.swift)
+
+const platform = (key, departs, arrives, stopName = stop.name) => ({
+  ...trip(key, departs), key, leaveAt: new Date(+now + departs * minute), time: new Date(+now + departs * minute),
+  arrival: new Date(+now + arrives * minute), stop: { ...stop, name: stopName }, walkMinutes: 0, walkMeters: 0,
+});
+
+test('på perrongen räknas minuterna till första tåget som är framme lika tidigt', () => {
+  const first = platform('16:02', 3, 33);
+  const second = platform('16:04', 5, 33);
+  assert.equal(tripAtStop([second, first], north(stop, 10), now).key, '16:02');
+  assert.equal(pickTrips([second, first].map((t) => ({ ...t, status: 'calm' }))).next.key, '16:04', 'hemifrån som förut');
+  assert.equal(tripAtStop([first, platform('snabb', 5, 25)], north(stop, 10), now).key, 'snabb');
+  const locked = arrivedTrip(second, now);
+  assert.equal(earlierAtStop(locked, [locked, first], now).key, '16:02');
+  assert.equal(earlierAtStop(locked, [locked, platform('sen', 3, 40)], now), null);
+  assert.equal(earlierAtStop(locked, [locked, platform('annan', 3, 33, 'Medborgarplatsen')], now), null);
+});
+
+test('framme: ringen är hel och har en egen färg, och orden hänger inte i luften', () => {
+  assert.equal(screenMood('calm', true), 'rest');
+  assert.equal(screenMood('calm', false), 'calm');
+  assert.equal(screenMood('missed', true), 'idle');
+  assert.equal(ringFraction(new Date(+now + 6 * minute), 'rest', now), 1);
+  assert.equal(ringFraction(new Date(+now - 1000), 'rest', now), 0);
+  for (const caption of ARRIVED_CAPTIONS) {
+    assert.ok(!['till', 'på', 'för', 'med', 'mot'].includes(caption.split(' ').at(-1)), caption);
+    for (const headline of ARRIVED_HEADLINES) assert.ok(!sharesWord(headline, caption), `${headline} / ${caption}`);
+  }
 });

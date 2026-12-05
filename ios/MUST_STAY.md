@@ -38,6 +38,11 @@ En ändring av något här beslutas med Kim först och skrivs in här i samma co
   - Undantag: ställs avgången in eller ändras så att du inte hinner får du veta det, även när du går.
   - Snooze, ångra och ändrade tider bokar om. Strunta i resan och Sluta följa tar bort allt.
   - Säger du nej till notiser fungerar Följ som förut, med larm från kortet medan du är kvar.
+- Framme vid hållplatsen (Kims beslut 2026-12-04, `ArrivalTests`, `test/screen.test.js`):
+  - Minuterna räknas till första tåget härifrån som är framme lika tidigt som det bästa. Hinner två tåg
+    samma byte väntar appen inte in det senare, och kommer ett sådant tåg före det låsta byter låset till det.
+  - Ringen sluter sig, går ut i en våg och andas sedan i himmelsblått (`Mood.rest`). Rubriken säger att du hann,
+    och raden under minuterna är en hel tanke, aldrig "kvar till" som hänger i luften.
 - Sista biten: kommer du fram lika snabbt till fots (högst tre minuter senare) föreslås inga resor,
   bara promenaden och när du är framme. Gäller när du har klivit av vid din station och när du är nära.
   Samma regel på webben (`LastBitTests`, `test/logic.test.js`).
