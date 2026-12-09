@@ -4,39 +4,85 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Integritet – Nästa tåg</title>
-<style>
-  :root { color-scheme: dark; }
-  body { margin: 0; background: #0E0F12; color: #EDEEF0; font: 17px/1.55 ui-rounded, -apple-system, system-ui, sans-serif; }
-  main { max-width: 640px; margin: 0 auto; padding: 48px 24px 64px; }
-  h1 { font-size: 30px; margin: 0 0 4px; }
-  h2 { font-size: 19px; margin: 32px 0 6px; color: #3DDC97; }
-  p, li { color: #C9CDD3; }
-  .muted { color: #9AA0A8; font-size: 15px; }
-  a { color: #3DDC97; }
-</style>
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="/nasta-tag/icon.svg">
+<!-- Stil och logga kommer från medgesej.se (repot medgesej-site), där sidan publiceras under /nasta-tag/. -->
+<link rel="stylesheet" href="/style.css">
 </head>
-<body>
-<main>
-  <h1>Integritet</h1>
-  <p class="muted">Nästa tåg, från Medges Ej. Senast ändrad 16 november 2026.</p>
+<body class="b">
+<div class="wrap">
+  <header class="top">
+    <div class="top-bar">
+    <a class="brand brand-logo" href="/" aria-label="Medges Ej, startsida"><img class="wm-full" src="/img/logo/medges-ej-fraunces-700.svg" alt="" width="123" height="30"><img class="wm-short" src="/img/logo/mej-fraunces-700.svg" alt="" width="52" height="30"></a>
+    <nav class="nav" aria-label="Huvudmeny">
+      <a href="/produkter/">Vårt arbete</a>
+      <a href="/om/">Om</a>
+      <a href="/#kontakt">Kontakt</a>
+    </nav>
+   </div>
+  </header>
 
-  <p>Nästa tåg ska bara göra en sak: tala om när du behöver gå för att hinna med nästa avgång. Därför samlar appen inte in något om dig.</p>
+  <main class="doc-page">
+    <div class="hero hero-doc">
+      <h1>Integritet</h1>
+      <p class="doc-meta">Nästa tåg, från Medges Ej. Senast ändrad 16 november 2026.</p>
+    </div>
 
-  <h2>Inget konto, ingen spårning</h2>
-  <p>Du behöver inget konto. Appen har ingen reklam, ingen statistik och inga verktyg som följer vad du gör. Ingenting säljs eller delas vidare.</p>
+    <section class="doc-intro" aria-label="Kort version">
+      <div class="doc-text">
+        <p class="doc-lede">Nästa tåg ska bara göra en sak: tala om när du behöver gå för att hinna med nästa avgång. Därför samlar appen inte in något om dig.</p>
+      </div>
+    </section>
 
-  <h2>Din position</h2>
-  <p>Appen använder din position för att hitta närmaste hållplats, räkna ut gångtiden och visa vägen dit. Medan du följer en resa på låsskärmen används positionen även i bakgrunden. När du slutar följa resan slutar appen att använda den.</p>
-  <p>För att hämta avgångar skickas din ungefärliga position och destinationen till SL:s öppna reseplanerare (Region Stockholm), på samma sätt som när du söker en resa i SL:s egen app. Vädret hämtas från SMHI, gångvägen och adressökningen från Apple Kartor och kartan från OpenFreeMap. Alla får din IP-adress, som alla webbtjänster gör. Medges Ej tar inte emot och sparar inte din position.</p>
+    <section>
+      <h2>Inget konto, ingen spårning</h2>
+      <div class="doc-text">
+        <p>Du behöver inget konto. Appen har ingen reklam, ingen statistik och inga verktyg som följer vad du gör. Ingenting säljs eller delas vidare.</p>
+      </div>
+    </section>
 
-  <h2>Dina platser</h2>
-  <p>Platserna du lägger till, till exempel Hem och Jobb, sparas bara i telefonen. Tar du bort appen försvinner de.</p>
+    <section>
+      <h2>Din position</h2>
+      <div class="doc-text">
+        <p>Appen använder din position för att hitta närmaste hållplats, räkna ut gångtiden och visa vägen dit. Medan du följer en resa på låsskärmen används positionen även i bakgrunden. När du slutar följa resan slutar appen att använda den.</p>
+        <p>För att hämta avgångar skickas din ungefärliga position och destinationen till SL:s öppna reseplanerare (Region Stockholm), på samma sätt som när du söker en resa i SL:s egen app. Vädret hämtas från SMHI, gångvägen och adressökningen från Apple Kartor och kartan från OpenFreeMap. Alla får din IP-adress, som alla webbtjänster gör. Medges Ej tar inte emot och sparar inte din position.</p>
+      </div>
+    </section>
 
-  <h2>Under testperioden</h2>
-  <p>Testar du appen via TestFlight samlar Apple in kraschrapporter och den feedback du väljer att skicka. Den informationen ser bara Medges Ej och den används bara för att göra appen bättre.</p>
+    <section>
+      <h2>Dina platser</h2>
+      <div class="doc-text">
+        <p>Platserna du lägger till, till exempel Hem och Jobb, sparas bara i telefonen. Tar du bort appen försvinner de.</p>
+      </div>
+    </section>
 
-  <h2>Frågor</h2>
-  <p>Hör av dig till <a href="mailto:hej@medgesej.se">hej@medgesej.se</a>.</p>
-</main>
+    <section>
+      <h2>Under testperioden</h2>
+      <div class="doc-text">
+        <p>Testar du appen via TestFlight samlar Apple in kraschrapporter och den feedback du väljer att skicka. Den informationen ser bara Medges Ej och den används bara för att göra appen bättre.</p>
+      </div>
+    </section>
+
+    <section>
+      <h2>Frågor</h2>
+      <div class="doc-text">
+        <p>Hör av dig till <a href="mailto:hej@medgesej.se">hej@medgesej.se</a>.</p>
+      </div>
+    </section>
+  </main>
+</div>
+<footer class="b-foot">
+  <nav class="b-foot-nav" aria-label="Sidfot">
+    <a href="/produkter/">Vårt arbete</a>
+    <a href="/om/">Om</a>
+    <a href="/#kontakt">Kontakt</a>
+    <a href="/support/">Support</a>
+  </nav>
+  <div class="b-foot-legal">
+    <span>© 2026 Medges Ej</span>
+    <a href="/nasta-tag/integritet.html">Integritetspolicy</a>
+  </div>
+</footer>
+<script src="/logo.js" defer></script>
 </body>
 </html>
